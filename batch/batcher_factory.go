@@ -20,7 +20,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/streamnative/oxia/common"
+	"github.com/streamnative/oxia/common/process"
 )
 
 var batcherChannelBufferSize = runtime.GOMAXPROCS(-1)
@@ -39,7 +39,7 @@ func (b *BatcherFactory) NewBatcher(ctx context.Context, shard int64, batcherTyp
 		maxRequestsPerBatch: b.MaxRequestsPerBatch,
 	}
 
-	go common.DoWithLabels(ctx, map[string]string{
+	go process.DoWithLabels(ctx, map[string]string{
 		"oxia":  fmt.Sprintf("batcher-%s", batcherType),
 		"shard": fmt.Sprintf("%d", shard),
 	}, batcher.Run)
