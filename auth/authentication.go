@@ -12,12 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-module github.com/oxia-db/oxia/oxia
+package auth
 
-go 1.25.2
+import "google.golang.org/grpc/credentials"
 
-require (
-	github.com/oxia-db/oxia/common v0.0.0-00010101000000-000000000000
-)
-
-replace github.com/oxia-db/oxia/common => ../common
+type Authentication interface {
+	credentials.PerRPCCredentials
+}
