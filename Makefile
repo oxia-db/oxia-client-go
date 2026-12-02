@@ -52,3 +52,12 @@ license-check:
 license-format:
 	@command -v go-license > /dev/null || go install github.com/palantir/go-license@latest
 	find . -type f -name '*.go' | grep -v '.pb.go' | xargs go-license --config=.github/license.yml
+
+# Fails if the proto definitions differ from the ones of oxia at OXIA_REF
+OXIA_REF ?= main
+PROTO_URL := https://raw.githubusercontent.com/oxia-db/oxia/$(OXIA_REF)/common/proto
+.PHONY: proto-check
+proto-check:
+	@bash -euo pipefail -c 'for f in client metadata admin replication; do \
+	 curl -fsSL $(PROTO_URL)/$$f.proto | proto/rename.sh | diff -u proto/oxia_client_go/$$f.proto -; \
+	done'
