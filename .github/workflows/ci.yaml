@@ -102,9 +102,4 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git worktree add -q --detach "$RUNNER_TEMP/base" "$BASE"
-          for pkg in . ./auth ./proto; do
-            (cd "$RUNNER_TEMP/base" && apidiff -w "$RUNNER_TEMP/base.api" "$pkg")
-            apidiff -w "$RUNNER_TEMP/head.api" "$pkg"
-            apidiff -incompatible "$RUNNER_TEMP/base.api" "$RUNNER_TEMP/head.api" | tee -a "$RUNNER_TEMP/changes"
-          done
-          test ! -s "$RUNNER_TEMP/changes"
+          .github/scripts/api-check.sh "$RUNNER_TEMP/base" "$RUNNER_TEMP"

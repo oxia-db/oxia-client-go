@@ -14,9 +14,7 @@
 
 package oxia
 
-import (
-	"github.com/oxia-db/oxia-client-go/internal/client"
-)
+import "github.com/oxia-db/oxia-client-go/internal/client"
 
 // SplitShardResult is the result of [AdminClient].SplitShard.
 //
@@ -26,14 +24,6 @@ import (
 //		Error             error
 //	}
 type SplitShardResult = client.SplitShardResult
-
-var (
-	ErrUnauthorized = client.ErrUnauthorized
-
-	ErrUnauthenticated = client.ErrUnauthenticated
-
-	ErrUnknown = client.ErrUnknown
-)
 
 // ModifyFunc is the transformation function to apply on ReadModifyUpdate.
 type ModifyFunc[Value any] = client.ModifyFunc[Value]
@@ -57,24 +47,6 @@ type Optional[T any] = client.Optional[T]
 const (
 	// VersionIdNotExists represent the VersionId of a non-existing record.
 	VersionIdNotExists = client.VersionIdNotExists
-)
-
-var (
-	// ErrKeyNotFound A record associated with the specified key was not found.
-	ErrKeyNotFound = client.ErrKeyNotFound
-	// ErrUnexpectedVersionId The expected version id passed as a condition does not match
-	// the current version id of the stored record.
-	ErrUnexpectedVersionId = client.ErrUnexpectedVersionId
-
-	ErrInvalidOptions = client.ErrInvalidOptions
-	// ErrRequestTooLarge is returned when a request is larger than the maximum batch size.
-	ErrRequestTooLarge = client.ErrRequestTooLarge
-	// ErrUnknownStatus Unknown error.
-	ErrUnknownStatus = client.ErrUnknownStatus
-	// ErrEndInclusiveUnsupported A List or a RangeScan with [EndInclusive] went
-	// to a shard whose leader excluded the end of the range: its server is
-	// older, or not all the servers of the shard support it yet.
-	ErrEndInclusiveUnsupported = client.ErrEndInclusiveUnsupported
 )
 
 // Version includes some information regarding the state of a record.
@@ -158,42 +130,6 @@ const (
 //	}
 type Notification = client.Notification
 
-// Errors that the servers return to the operations of the clients. Match them
-// with [errors.Is].
-var (
-	// ErrAborted is returned when the server aborted the operation.
-	ErrAborted = client.ErrAborted
-	// ErrInvalidSessionTimeout is returned when the server refuses the session
-	// timeout of the client.
-	ErrInvalidSessionTimeout = client.ErrInvalidSessionTimeout
-	// ErrSessionNotFound is returned when the session of the client expired.
-	ErrSessionNotFound = client.ErrSessionNotFound
-	// ErrNamespaceNotFound is returned when the namespace doesn't exist.
-	ErrNamespaceNotFound = client.ErrNamespaceNotFound
-	// ErrShardNotFound is returned when the server doesn't have the shard.
-	ErrShardNotFound = client.ErrShardNotFound
-	// ErrNotificationsNotEnabled is returned when the notifications are
-	// disabled on the namespace.
-	ErrNotificationsNotEnabled = client.ErrNotificationsNotEnabled
-	// ErrNodeIsNotLeader is returned when the server isn't the leader of the
-	// shard.
-	ErrNodeIsNotLeader = client.ErrNodeIsNotLeader
-	// ErrNotInitialized is returned when the server isn't initialized yet.
-	ErrNotInitialized = client.ErrNotInitialized
-	// ErrResourceConflict is returned when the operation conflicts with the
-	// current state of the resource.
-	ErrResourceConflict = client.ErrResourceConflict
-	// ErrResourceUnavailable is returned when the resource can't be used at
-	// the moment.
-	ErrResourceUnavailable = client.ErrResourceUnavailable
-)
-
-// ErrShuttingDown is returned by the operations that are still pending when the
-// client is closed.
-var (
-	ErrShuttingDown = client.ErrShuttingDown
-)
-
 type Failure = client.Failure
 
 const (
@@ -213,54 +149,3 @@ const (
 
 	DefaultNamespace = client.DefaultNamespace
 )
-
-var (
-	ErrInvalidOptionBatchLinger = client.ErrInvalidOptionBatchLinger
-
-	ErrInvalidOptionMaxRequestsPerBatch = client.ErrInvalidOptionMaxRequestsPerBatch
-
-	ErrInvalidOptionMaxBatchSize = client.ErrInvalidOptionMaxBatchSize
-
-	ErrInvalidOptionRequestTimeout = client.ErrInvalidOptionRequestTimeout
-
-	ErrInvalidOptionSessionTimeout = client.ErrInvalidOptionSessionTimeout
-
-	ErrInvalidOptionIdentity = client.ErrInvalidOptionIdentity
-
-	ErrInvalidOptionNamespace = client.ErrInvalidOptionNamespace
-
-	ErrInvalidOptionTLS = client.ErrInvalidOptionTLS
-
-	ErrInvalidOptionAuthentication = client.ErrInvalidOptionAuthentication
-)
-
-// ServiceResolver resolves a service name to a set of network addresses.
-//
-// Resolve may be called multiple times with different endpoints and
-// concurrently. Implementations must be safe for concurrent use.
-// The caller owns the resolver's lifecycle.
-type ServiceResolver interface {
-	// Scheme returns the URI scheme handled by this resolver (e.g. "dns", "tls").
-	Scheme() string
-
-	// Resolve resolves the given endpoint and calls updater with the addresses.
-	// The updater must be called at least once, and again whenever addresses change.
-	// Resolve must return promptly; launch long-running work in a goroutine.
-	Resolve(endpoint string, updater AddressUpdater)
-}
-
-// AddressUpdater is a callback that the ServiceResolver uses to push
-// updated addresses to the underlying transport.
-//
-// If an error is returned, the resolver should try to resolve the
-// target again. The resolver should use a backoff timer to prevent
-// overloading the server with requests. If a resolver is certain that
-// reresolving will not change the result, e.g. because it is
-// a watch-based resolver, returned errors can be ignored.
-type AddressUpdater = client.AddressUpdater
-
-// WithDialResolver configures the client to use a custom ServiceResolver
-// for discovering server addresses.
-func WithDialResolver(sr ServiceResolver) ClientOption {
-	return client.WithDialResolver(sr)
-}
