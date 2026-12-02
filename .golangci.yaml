@@ -183,11 +183,6 @@ linters:
       - linters:
           - goconst
         path: (.+)_test\.go
-    paths:
-      - pkg/generated
-      - third_party$
-      - builtin$
-      - examples$
 issues:
   max-issues-per-linter: 50
   max-same-issues: 3
@@ -201,8 +196,3 @@ formatters:
         - github.com/oxia-db/oxia
   exclusions:
     generated: lax
-    paths:
-      - pkg/generated
-      - third_party$
-      - builtin$
-      - examples$

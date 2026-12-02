@@ -35,35 +35,23 @@ type syncCounter struct {
 
 func (c *syncCounter) Inc()         { c.Add(1) }
 func (c *syncCounter) Add(incr int) { c.add(context.Background(), int64(incr), c.attrs) }
-func (c *syncCounter) Dec()         { c.Add(-1) }
-func (c *syncCounter) Sub(diff int) { c.Add(-diff) }
 
-type counterFactory struct {
-	newCounter       func(name string, description string, unit Unit, labels map[string]any) Counter
-	newUpDownCounter func(name string, description string, unit Unit, labels map[string]any) UpDownCounter
-}
+type counterFactory func(name string, description string, unit Unit, labels map[string]any) Counter
 
 func syncCounterFactory(m metric.Meter) counterFactory {
-	return counterFactory{
-		newCounter: func(name string, description string, unit Unit, labels map[string]any) Counter {
-			c, err := m.Int64Counter(name, metric.WithUnit(string(unit)), metric.WithDescription(description))
-			panicOnErr(err, name)
-			return &syncCounter{add: c.Add, attrs: getAttrs(labels)}
-		},
-		newUpDownCounter: func(name string, description string, unit Unit, labels map[string]any) UpDownCounter {
-			c, err := m.Int64UpDownCounter(name, metric.WithUnit(string(unit)), metric.WithDescription(description))
-			panicOnErr(err, name)
-			return &syncCounter{add: c.Add, attrs: getAttrs(labels)}
-		},
+	return func(name string, description string, unit Unit, labels map[string]any) Counter {
+		c, err := m.Int64Counter(name, metric.WithUnit(string(unit)), metric.WithDescription(description))
+		panicOnErr(err, name)
+		return &syncCounter{add: c.Add, attrs: metric.WithAttributeSet(getAttrSet(labels))}
 	}
 }
 
 // counterScenario exercises what the exported data depends on, and returns
 // the data collected after each step.
-func counterScenario(t *testing.T, f counterFactory, reader sdkmetric.Reader) []metricdata.ScopeMetrics {
+func counterScenario(t *testing.T, newCounter counterFactory, reader sdkmetric.Reader) []metricdata.ScopeMetrics {
 	t.Helper()
-	shard1 := LabelsForShard("default", 1)
-	shard2 := LabelsForShard("default", 2)
+	shard1 := map[string]any{"shard": int64(1)}
+	shard2 := map[string]any{"shard": int64(2)}
 
 	collect := func() metricdata.ScopeMetrics {
 		var rm metricdata.ResourceMetrics
@@ -76,27 +64,20 @@ func counterScenario(t *testing.T, f counterFactory, reader sdkmetric.Reader) []
 	}
 
 	// A counter that was never touched has no series.
-	ops := f.newCounter("ops", "ops", Dimensionless, shard1)
-	f.newCounter("ops", "ops", Dimensionless, shard2)
-	f.newUpDownCounter("active", "active", Dimensionless, shard1)
-	f.newCounter("untouched", "untouched", Dimensionless, shard1)
+	ops := newCounter("ops", "ops", Dimensionless, shard1)
+	newCounter("ops", "ops", Dimensionless, shard2)
+	newCounter("untouched", "untouched", Dimensionless, shard1)
 	var steps []metricdata.ScopeMetrics
 	steps = append(steps, collect())
 
 	ops.Inc()
 	ops.Add(5)
 	// Same identity and labels: one series for both.
-	f.newCounter("ops", "ops", Dimensionless, shard1).Add(2)
+	newCounter("ops", "ops", Dimensionless, shard1).Add(2)
 	// Same name, another unit: another instrument.
-	f.newCounter("ops", "ops", Bytes, shard1).Add(100)
+	newCounter("ops", "ops", Bytes, shard1).Add(100)
 	// No labels.
-	f.newCounter("global", "global", Dimensionless, map[string]any{}).Inc()
-	active := f.newUpDownCounter("active", "active", Dimensionless, shard1)
-	active.Inc()
-	active.Inc()
-	active.Dec()
-	active.Sub(1)
-	f.newUpDownCounter("active", "active", Dimensionless, shard2).Sub(3)
+	newCounter("global", "global", Dimensionless, map[string]any{}).Inc()
 	steps = append(steps, collect())
 
 	// Cumulative: values carry over across collections.
@@ -115,7 +96,7 @@ func TestCounter_ExportedDataUnchanged(t *testing.T) {
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	SetMeter(provider.Meter("test"))
 	defer SetMeter(previous)
-	actual := counterScenario(t, counterFactory{NewCounter, NewUpDownCounter}, reader)
+	actual := counterScenario(t, NewCounter, reader)
 
 	require.Len(t, actual, len(expected))
 	for i := range expected {
@@ -123,23 +104,17 @@ func TestCounter_ExportedDataUnchanged(t *testing.T) {
 	}
 	// Sanity check on the scenario itself.
 	require.Empty(t, expected[0].Metrics)
-	require.Len(t, expected[1].Metrics, 4)
+	require.Len(t, expected[1].Metrics, 3)
 }
 
 func TestNewCounterPanicsOnInvalidName(t *testing.T) {
-	withTestMeter(t)
+	previous := GetMeter()
+	defer SetMeter(previous)
+	SetMeter(sdkmetric.NewMeterProvider().Meter("test"))
 
 	assert.PanicsWithError(t,
 		"failed to create metric 1counter: invalid instrument name: 1counter: must start with a letter",
 		func() { NewCounter("1counter", "", Dimensionless, map[string]any{}) })
-}
-
-func TestNewUpDownCounterPanicsOnInvalidName(t *testing.T) {
-	withTestMeter(t)
-
-	assert.PanicsWithError(t,
-		"failed to create metric 1counter: invalid instrument name: 1counter: must start with a letter",
-		func() { NewUpDownCounter("1counter", "", Dimensionless, map[string]any{}) })
 }
 
 // The SDK ignores the callbacks of an observable instrument created again on

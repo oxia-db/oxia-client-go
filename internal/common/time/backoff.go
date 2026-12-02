@@ -16,7 +16,6 @@ package time
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -44,41 +43,4 @@ func NewBackOffWithInitialInterval(ctx context.Context, initialInterval time.Dur
 		Stop:                backoff.Stop,
 		Clock:               backoff.SystemClock,
 	}, ctx)
-}
-
-// ConcurrentBackOff wraps a backoff.BackOff with a mutex to make it safe
-// for concurrent use across multiple goroutines.
-type ConcurrentBackOff struct {
-	mu sync.Mutex
-	bo backoff.BackOff
-}
-
-var _ backoff.BackOffContext = (*ConcurrentBackOff)(nil)
-
-func NewConcurrentBackOff(bo backoff.BackOff) *ConcurrentBackOff {
-	return &ConcurrentBackOff{bo: bo}
-}
-
-// Context exposes the context of the wrapped backoff. backoff.RetryNotify
-// only interrupts its wait between retries through a backoff.BackOffContext,
-// so without it a cancelled context would not stop the wait.
-func (c *ConcurrentBackOff) Context() context.Context {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if bc, ok := c.bo.(backoff.BackOffContext); ok {
-		return bc.Context()
-	}
-	return context.Background()
-}
-
-func (c *ConcurrentBackOff) NextBackOff() time.Duration {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.bo.NextBackOff()
-}
-
-func (c *ConcurrentBackOff) Reset() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.bo.Reset()
 }
