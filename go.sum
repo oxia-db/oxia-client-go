@@ -25,8 +25,8 @@ github.com/klauspost/cpuid/v2 v2.2.10 h1:tBs3QSyvjDyFTq3uoc/9xFpCuOsJQFNPiAhYdw2
 github.com/klauspost/cpuid/v2 v2.2.10/go.mod h1:hqwkgyIinND0mEev00jJYCxPNVRVXFQeu1XKlok6oO0=
 github.com/mitchellh/mapstructure v1.5.0 h1:jeMsZIYE/09sWLaz43PL7Gy6RuMjD2eJVyuac5Z2hdY=
 github.com/mitchellh/mapstructure v1.5.0/go.mod h1:bFUtVrKA4DC2yAKiSyO/QUcy7e+RRV2QTWOzhPopBRo=
-github.com/oxia-db/oxia/common v0.18.0 h1:/bpXo0OS2PHvz19c1r0wCZhtvIRnd0+n2RLZKixQwvU=
-github.com/oxia-db/oxia/common v0.18.0/go.mod h1:39HwgjIW4LvFIuIMvHhg5IWYU3zO22bqwpIMDr54EHU=
+github.com/oxia-db/oxia/common v0.18.1-0.20261201222510-15b003b66383 h1:Ppg8SCPBtNX92Wz9ZgGD0zR8iHQLeets7tszat8OPYw=
+github.com/oxia-db/oxia/common v0.18.1-0.20261201222510-15b003b66383/go.mod h1:+B+HQO1dVWvgiW6neLpsKucl36BD3vp31UXUfi/blnU=
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 h1:GFCKgmp0tecUJ0sJuv4pzYCqS9+RGSn52M3FUwPs+uo=

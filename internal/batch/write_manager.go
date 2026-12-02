@@ -20,7 +20,7 @@ import (
 
 	"go.uber.org/multierr"
 
-	"github.com/oxia-db/oxia/oxia/batch"
+	"github.com/oxia-db/oxia-client-go/batch"
 )
 
 // WriteManager keeps a batcher per shard for the writes, and keeps the writes

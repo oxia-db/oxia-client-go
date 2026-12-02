@@ -18,10 +18,10 @@ import (
 	"context"
 	"time"
 
-	batch2 "github.com/oxia-db/oxia/oxia/batch"
-	"github.com/oxia-db/oxia/oxia/internal"
-	"github.com/oxia-db/oxia/oxia/internal/metrics"
-	"github.com/oxia-db/oxia/oxia/internal/model"
+	batch2 "github.com/oxia-db/oxia-client-go/batch"
+	"github.com/oxia-db/oxia-client-go/internal"
+	"github.com/oxia-db/oxia-client-go/internal/metrics"
+	"github.com/oxia-db/oxia-client-go/internal/model"
 )
 
 // WriteRerouter re-adds the calls of a write batch that failed because its

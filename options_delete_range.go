@@ -14,7 +14,7 @@
 
 package oxia
 
-import "github.com/oxia-db/oxia/oxia/internal/model"
+import "github.com/oxia-db/oxia-client-go/internal/model"
 
 type deleteRangeOptions struct {
 	baseOptions

@@ -31,8 +31,8 @@ import (
 	"github.com/oxia-db/oxia/common/process"
 	time2 "github.com/oxia-db/oxia/common/time"
 
+	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/oxia/internal"
 )
 
 // errShardSplit ends the subscription to a shard that was split: the

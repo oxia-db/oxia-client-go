@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/oxia-db/oxia/oxia/batch"
+	"github.com/oxia-db/oxia-client-go/batch"
 )
 
 // recordingBatcher records the calls added to it, and the ones added after it

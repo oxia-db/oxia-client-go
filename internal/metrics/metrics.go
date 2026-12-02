@@ -20,9 +20,9 @@ import (
 
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/oxia-db/oxia-client-go/internal/model"
 	ometric "github.com/oxia-db/oxia/common/metric"
 	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/oxia/internal/model"
 )
 
 type Metrics struct {

@@ -19,7 +19,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/oxia-db/oxia/oxia/internal/batch"
+	"github.com/oxia-db/oxia-client-go/internal/batch"
 )
 
 const (

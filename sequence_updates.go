@@ -27,8 +27,8 @@ import (
 	"github.com/oxia-db/oxia/common/process"
 	time2 "github.com/oxia-db/oxia/common/time"
 
+	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/oxia/internal"
 )
 
 // A server rejects a subscription (eg. the node is not the leader) as soon as

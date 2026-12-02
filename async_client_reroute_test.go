@@ -28,13 +28,13 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
 
+	commonbatch "github.com/oxia-db/oxia-client-go/batch"
+	"github.com/oxia-db/oxia-client-go/internal"
+	"github.com/oxia-db/oxia-client-go/internal/batch"
+	"github.com/oxia-db/oxia-client-go/internal/metrics"
+	"github.com/oxia-db/oxia-client-go/internal/model"
 	"github.com/oxia-db/oxia/common/constant"
 	"github.com/oxia-db/oxia/common/proto"
-	commonbatch "github.com/oxia-db/oxia/oxia/batch"
-	"github.com/oxia-db/oxia/oxia/internal"
-	"github.com/oxia-db/oxia/oxia/internal/batch"
-	"github.com/oxia-db/oxia/oxia/internal/metrics"
-	"github.com/oxia-db/oxia/oxia/internal/model"
 )
 
 // splittableShardManager is a ShardManager whose shards can be split, to
