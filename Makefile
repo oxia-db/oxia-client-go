@@ -53,13 +53,24 @@ license-format:
 	@command -v go-license > /dev/null || go install github.com/palantir/go-license@latest
 	find . -type f -name '*.go' | grep -v '.pb.go' | xargs go-license --config=.github/license.yml
 
-# Fails if the proto definitions differ from the ones of oxia at OXIA_REF
-OXIA_REF ?= main
-PROTO_URL := https://raw.githubusercontent.com/oxia-db/oxia/$(OXIA_REF)/common/proto
-.PHONY: proto-check
-proto-check:
-	@bash -euo pipefail -c 'for f in client admin; do \
-	 curl -fsSL $(PROTO_URL)/$$f.proto | proto/rename.sh | diff -u proto/oxia_client_go/$$f.proto -; \
-	done; \
-	{ curl -fsSL $(PROTO_URL)/metadata.proto; curl -fsSL $(PROTO_URL)/replication.proto | proto/feature.sh; } | \
-	 proto/rename.sh | diff -u proto/oxia_client_go/metadata.proto -'
+MODULE := github.com/oxia-db/oxia-client-go
+# Generates the code of the proto package, with protoc in the PATH. The file names and the
+# proto packages are not the ones of oxia, because registering the same names as the server
+# panics in a program that links both. The gRPC services keep the names of oxia, which are
+# part of the wire protocol.
+.PHONY: proto
+proto:
+	cd proto && protoc -I . oxia_client_go/*.proto \
+	  --go_out=.. --go_opt=module=$(MODULE) \
+	  --go-grpc_out=.. --go-grpc_opt=module=$(MODULE) \
+	  --go-vtproto_out=.. --go-vtproto_opt=module=$(MODULE),features=marshal+unmarshal+unmarshal_unsafe+size+pool+equal+clone
+	sed -i.bak 's#oxia_client_go\.v1\.Oxia#io.oxia.proto.v1.Oxia#g' proto/*_grpc.pb.go
+	rm proto/*_grpc.pb.go.bak
+	protoc-go-inject-tag -input=proto/metadata.pb.go -remove_tag_comment
+
+.PHONY: proto-tools
+proto-tools:
+	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+	go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+	go install github.com/planetscale/vtprotobuf/cmd/protoc-gen-go-vtproto@v0.6.1-0.20240319094008-0393e58bdf10
+	go install github.com/favadi/protoc-go-inject-tag@v1.4.0
