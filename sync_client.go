@@ -18,8 +18,10 @@ import (
 	"context"
 	"sync"
 
+	"github.com/pkg/errors"
 	"go.uber.org/multierr"
 
+	"github.com/oxia-db/oxia-client-go/internal/cache"
 	"github.com/oxia-db/oxia-client-go/internal/client"
 	"github.com/oxia-db/oxia-client-go/internal/model"
 )
@@ -28,7 +30,7 @@ type syncClientImpl struct {
 	sync.Mutex
 
 	asyncClient  AsyncClient
-	cacheManager *cacheManager
+	cacheManager *cache.Manager
 }
 
 func newSyncClient(asyncClient AsyncClient) SyncClient {
@@ -38,7 +40,7 @@ func newSyncClient(asyncClient AsyncClient) SyncClient {
 	}
 }
 
-func (c *syncClientImpl) getCacheManager() (*cacheManager, error) {
+func (c *syncClientImpl) getCacheManager() (*cache.Manager, error) {
 	c.Lock()
 	defer c.Unlock()
 
@@ -46,9 +48,12 @@ func (c *syncClientImpl) getCacheManager() (*cacheManager, error) {
 		return c.cacheManager, nil
 	}
 
-	var err error
-	c.cacheManager, err = newCacheManager(c, nil)
-	return c.cacheManager, err
+	notifications, err := c.GetNotifications()
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create notifications client")
+	}
+	c.cacheManager = cache.NewManager(notifications, toCacheEvent, nil)
+	return c.cacheManager, nil
 }
 
 func (c *syncClientImpl) Close() error {
@@ -83,43 +88,39 @@ func (o *callContextOption) applyDeleteRange(opts *client.DeleteRangeOptions) {
 func (c *syncClientImpl) Put(ctx context.Context, key string, value []byte, options ...PutOption) (string, Version, error) {
 	callContext := model.NewCallContext(ctx)
 	options = append([]PutOption{&callContextOption{callContext}}, options...)
-	select {
-	case r := <-c.asyncClient.Put(key, value, options...):
-		return r.Key, r.Version, r.Err
-	case <-ctx.Done():
+	r, ok := client.Await(ctx, c.asyncClient.Put(key, value, options...))
+	if !ok {
 		return "", Version{}, callContext.Cancel()
 	}
+	return r.Key, r.Version, r.Err
 }
 
 func (c *syncClientImpl) Delete(ctx context.Context, key string, options ...DeleteOption) error {
 	callContext := model.NewCallContext(ctx)
 	options = append([]DeleteOption{&callContextOption{callContext}}, options...)
-	select {
-	case err := <-c.asyncClient.Delete(key, options...):
-		return err
-	case <-ctx.Done():
+	err, ok := client.Await(ctx, c.asyncClient.Delete(key, options...))
+	if !ok {
 		return callContext.Cancel()
 	}
+	return err
 }
 
 func (c *syncClientImpl) DeleteRange(ctx context.Context, minKeyInclusive string, maxKeyExclusive string, options ...DeleteRangeOption) error {
 	callContext := model.NewCallContext(ctx)
 	options = append([]DeleteRangeOption{&callContextOption{callContext}}, options...)
-	select {
-	case err := <-c.asyncClient.DeleteRange(minKeyInclusive, maxKeyExclusive, options...):
-		return err
-	case <-ctx.Done():
+	err, ok := client.Await(ctx, c.asyncClient.DeleteRange(minKeyInclusive, maxKeyExclusive, options...))
+	if !ok {
 		return callContext.Cancel()
 	}
+	return err
 }
 
 func (c *syncClientImpl) Get(ctx context.Context, key string, options ...GetOption) (string, []byte, Version, error) {
-	select {
-	case r := <-c.asyncClient.Get(key, options...):
-		return r.Key, r.Value, r.Version, r.Err
-	case <-ctx.Done():
+	r, ok := client.Await(ctx, c.asyncClient.Get(key, options...))
+	if !ok {
 		return "", nil, Version{}, ctx.Err()
 	}
+	return r.Key, r.Value, r.Version, r.Err
 }
 
 func (c *syncClientImpl) List(ctx context.Context, minKeyInclusive string, maxKeyExclusive string, options ...ListOption) ([]string, error) {
@@ -129,16 +130,11 @@ func (c *syncClientImpl) List(ctx context.Context, minKeyInclusive string, maxKe
 	ch := c.asyncClient.List(ctx, minKeyInclusive, maxKeyExclusive, options...)
 
 	keys := make([]string, 0)
-	for r := range ch {
-		if r.Err != nil {
-			return nil, r.Err
-		}
-
+	err := client.Collect(ctx, ch, func(r ListResult) error {
 		keys = append(keys, r.Keys...)
-	}
-
-	// Once ctx is done, the shards drop the keys they have left
-	if err := ctx.Err(); err != nil {
+		return r.Err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return keys, nil

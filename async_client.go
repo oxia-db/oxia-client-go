@@ -165,26 +165,18 @@ func toNotification(key string, n *proto.Notification) *Notification {
 		versionId = *n.VersionId
 	}
 	return &Notification{
-		Type:        toNotificationType(n.Type),
+		Type:        notificationTypes[n.Type],
 		Key:         key,
 		VersionId:   versionId,
 		KeyRangeEnd: n.GetKeyRangeLast(),
 	}
 }
 
-func toNotificationType(t proto.NotificationType) NotificationType {
-	switch t {
-	case proto.NotificationType_KEY_CREATED:
-		return KeyCreated
-	case proto.NotificationType_KEY_MODIFIED:
-		return KeyModified
-	case proto.NotificationType_KEY_DELETED:
-		return KeyDeleted
-	case proto.NotificationType_KEY_RANGE_DELETED:
-		return KeyRangeRangeDeleted
-	default:
-		panic("Invalid notification type")
-	}
+var notificationTypes = map[proto.NotificationType]NotificationType{
+	proto.NotificationType_KEY_CREATED:       KeyCreated,
+	proto.NotificationType_KEY_MODIFIED:      KeyModified,
+	proto.NotificationType_KEY_DELETED:       KeyDeleted,
+	proto.NotificationType_KEY_RANGE_DELETED: KeyRangeRangeDeleted,
 }
 
 func toError(status proto.Status) error {

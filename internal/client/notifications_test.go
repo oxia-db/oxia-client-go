@@ -657,3 +657,9 @@ type testNotification struct {
 func toTestNotification(key string, notification *proto.Notification) *testNotification {
 	return &testNotification{key, notification}
 }
+
+func TestDeliverPanicsOnUnknownNotificationType(t *testing.T) {
+	assert.PanicsWithValue(t, "Invalid notification type", func() {
+		_ = (&shardNotificationsManager[string]{}).deliver("a", &proto.Notification{Type: 100})
+	})
+}
