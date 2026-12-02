@@ -175,7 +175,8 @@ const (
 
 	// NotificationsMissed is the type reported when the subscription missed
 	// notifications: the server deleted them, after their retention time, before
-	// the subscription could read them. Any record can have changed without a
+	// the subscription could read them, or sent one of a type that this version
+	// of the client doesn't know. Any record can have changed without a
 	// notification since the ones received before. Key and KeyRangeEnd are
 	// empty.
 	NotificationsMissed = client.NotificationsMissed
