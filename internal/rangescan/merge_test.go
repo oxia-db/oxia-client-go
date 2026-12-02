@@ -59,7 +59,7 @@ func TestMergeKeySorting(t *testing.T) {
 			}
 
 			outCh := make(chan string, 100)
-			Merge(keyorder.New(test.keySorting), channels, outCh)
+			Merge(t.Context(), keyorder.New(test.keySorting), channels, outCh, error.Error)
 
 			var merged []string
 			for result := range outCh {
@@ -123,7 +123,7 @@ func TestMergeSecondaryKeys(t *testing.T) {
 			}
 
 			outCh := make(chan string, 100)
-			Merge(keyorder.New(test.keySorting), channels, outCh)
+			Merge(t.Context(), keyorder.New(test.keySorting), channels, outCh, error.Error)
 
 			var merged []string
 			for result := range outCh {
@@ -141,7 +141,8 @@ func TestMergeStopsAtTheFirstError(t *testing.T) {
 	other <- Result[string]{Value: "z", Key: "z"}
 
 	outCh := make(chan string, 100)
-	Merge(keyorder.New(proto.KeySorting_KEY_SORTING_NATURAL), []chan Result[string]{failed, other}, outCh)
+	Merge(t.Context(), keyorder.New(proto.KeySorting_KEY_SORTING_NATURAL), []chan Result[string]{failed, other}, outCh,
+		error.Error)
 
 	assert.Equal(t, "failed", <-outCh)
 	_, open := <-outCh

@@ -16,6 +16,7 @@ package rangescan
 
 import (
 	"container/heap"
+	"context"
 
 	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 )
@@ -51,12 +52,14 @@ func newResultAndChannel[T any](order keyorder.Order, r Result[T], ch chan Resul
 }
 
 // Merge sends the values of the results of all the channels to outCh, in order,
-// and closes it. It stops after the first result that has an error.
+// and closes it. It stops after the first result that has an error, or once ctx
+// is done, with the result that failed makes of its error.
 //
 // We do range scan on all the shards, and we need to always pick the lowest key
 // across all the shards. With an index, the shards return the records in the
 // order of their secondary keys, so we pick the lowest secondary key first.
-func Merge[T any](order keyorder.Order, channels []chan Result[T], outCh chan T) {
+func Merge[T any](ctx context.Context, order keyorder.Order, channels []chan Result[T], outCh chan T,
+	failed func(error) T) {
 	h := &resultHeap[T]{order: order}
 	heap.Init(h)
 
@@ -73,7 +76,11 @@ func Merge[T any](order keyorder.Order, channels []chan Result[T], outCh chan T)
 	for h.Len() > 0 {
 		r := h.results[0]
 
-		outCh <- r.result.Value
+		if !Send(ctx, outCh, r.result.Value) {
+			SendLast(outCh, failed(ctx.Err()))
+			close(outCh)
+			return
+		}
 
 		if r.result.Err != nil {
 			close(outCh)
@@ -127,4 +134,30 @@ func (h *resultHeap[T]) Pop() any {
 	x := old[n-1]
 	h.results = old[0 : n-1]
 	return x
+}
+
+// Send sends the value, unless ctx is done first.
+func Send[T any](ctx context.Context, ch chan<- T, value T) bool {
+	select {
+	case ch <- value:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// SendLast sends the last value to a buffered channel without waiting for a
+// reader: if the channel is full, it drops the oldest values.
+func SendLast[T any](ch chan T, value T) {
+	for {
+		select {
+		case ch <- value:
+			return
+		default:
+		}
+		select {
+		case <-ch:
+		default:
+		}
+	}
 }
