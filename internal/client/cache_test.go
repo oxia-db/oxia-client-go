@@ -435,6 +435,53 @@ func TestCacheReadModifyUpdateCreatesMissingRecord(t *testing.T) {
 	assert.JSONEq(t, `"v1"`, string(client.records["/key"]))
 }
 
+// versionedClient has one record, and checks the expected version of its puts.
+type versionedClient struct {
+	SyncClient
+	value   []byte
+	version int64
+}
+
+func (c *versionedClient) Get(context.Context, string, ...GetOption) (string, []byte, Version, error) {
+	return "/key", c.value, Version{VersionId: c.version}, nil
+}
+
+func (c *versionedClient) Put(_ context.Context, _ string, value []byte, options ...PutOption) (string, Version, error) {
+	opts, err := newPutOptions(options)
+	if err != nil {
+		return "", Version{}, err
+	}
+	if opts.expectedVersion != nil && *opts.expectedVersion != c.version {
+		return "", Version{}, ErrUnexpectedVersionId
+	}
+	c.value = value
+	c.version++
+	return "/key", Version{VersionId: c.version}, nil
+}
+
+// A conflict tells that the cached record is old: the retry reads the record
+// again, without waiting for the notification of the change.
+func TestCacheReadModifyUpdateReadsAgainAfterAConflict(t *testing.T) {
+	client := &versionedClient{value: []byte(`"v1"`)}
+	c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
+	require.NoError(t, err)
+	defer c.Close()
+	_, _, err = c.Get(t.Context(), "/key")
+	require.NoError(t, err)
+	_, _, err = client.Put(t.Context(), "/key", []byte(`"v2"`))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var values []string
+	require.NoError(t, c.ReadModifyUpdate(ctx, "/key", func(value Optional[string]) (string, error) {
+		values = append(values, value.MustGet())
+		return value.MustGet() + "-updated", nil
+	}))
+	assert.Equal(t, []string{"v1", "v2"}, values)
+	assert.Equal(t, `"v2-updated"`, string(client.value))
+}
+
 func TestCacheReadModifyUpdateFailsWithoutRetrying(t *testing.T) {
 	errFailure := errors.New("failure")
 	for _, test := range []struct {

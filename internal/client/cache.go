@@ -290,10 +290,7 @@ func (c *cacheImpl[Value]) Put(ctx context.Context, key string, value Value, opt
 	}
 
 	insertedKey, version, err := c.client.Put(ctx, key, data, options...)
-	if !errors.Is(err, ErrUnexpectedVersionId) {
-		c.evict(key)
-	}
-
+	c.evict(key)
 	return insertedKey, version, err
 }
 
