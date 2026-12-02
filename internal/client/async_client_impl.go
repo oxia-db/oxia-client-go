@@ -513,6 +513,9 @@ func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, o
 			return
 		}
 
+		if err == nil && response.Status != proto.Status_KEY_NOT_FOUND {
+			err = toError(response.Status)
+		}
 		if err != nil {
 			ch <- toGetResult(nil, key, err)
 			close(ch)
