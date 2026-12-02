@@ -50,6 +50,10 @@ func TestNamespaceKeySortingType(t *testing.T) {
 		assert.Equal(t, expected, sorting)
 	}
 
+	assert.Equal(t, "UNKNOWN", KeySortingType_UNKNOWN.String())
+	assert.Equal(t, "NATURAL", KeySortingType_NATURAL.String())
+	assert.Equal(t, "HIERARCHICAL", KeySortingType_HIERARCHICAL.String())
+
 	_, err = ParseKeySortingType("other")
 	assert.Error(t, err)
 }

@@ -21,13 +21,14 @@
 set -euo pipefail
 src=$(cd "$1" && pwd)
 cd "$(dirname "$0")"
-for f in client metadata admin replication; do
+for f in client admin; do
   ./rename.sh < "$src/$f.proto" > "oxia_client_go/$f.proto"
 done
+{ cat "$src/metadata.proto"; ./feature.sh < "$src/replication.proto"; } | ./rename.sh > oxia_client_go/metadata.proto
 module=module=github.com/oxia-db/oxia-client-go
 protoc -I . --go_out=.. --go_opt=$module --go-grpc_out=.. --go-grpc_opt=$module \
   --go-vtproto_out=.. --go-vtproto_opt=$module,features=marshal+unmarshal+unmarshal_unsafe+size+pool+equal+clone \
   oxia_client_go/*.proto
-sed -i.bak -e 's#oxia_client_go\.v1\.Oxia#io.oxia.proto.v1.Oxia#g' -e 's#oxia_client_go\.replication\.Oxia#replication.Oxia#g' ./*_grpc.pb.go
+sed -i.bak -e 's#oxia_client_go\.v1\.Oxia#io.oxia.proto.v1.Oxia#g' ./*_grpc.pb.go
 rm -f ./*.bak
 if command -v protoc-go-inject-tag >/dev/null; then protoc-go-inject-tag -input=metadata.pb.go -remove_tag_comment; else echo "protoc-go-inject-tag not found" >&2; exit 1; fi

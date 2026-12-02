@@ -200,6 +200,117 @@ func (ShardStatus) EnumDescriptor() ([]byte, []int) {
 	return file_oxia_client_go_metadata_proto_rawDescGZIP(), []int{2}
 }
 
+// Feature represents a capability that can be negotiated during leader election.
+// This enables safe rolling upgrades where new and old nodes can coexist.
+type Feature int32
+
+const (
+	Feature_FEATURE_UNKNOWN                         Feature = 0
+	Feature_FEATURE_DB_CHECKSUM                     Feature = 1
+	Feature_FEATURE_SECONDARY_INDEX_NAME_VALIDATION Feature = 2
+	// Apply the requests of a WriteRequest in op_index order
+	Feature_FEATURE_ORDERED_WRITES Feature = 3
+	// Delete the secondary index entries of the ephemeral records deleted when
+	// their session ends
+	Feature_FEATURE_EPHEMERAL_SECONDARY_INDEX_CLEANUP Feature = 4
+	// Continue the sequence of a sequential put on a prefix only from a key
+	// that starts with "<prefix>-", not from any key that starts with the prefix
+	Feature_FEATURE_SEQUENCE_LAST_KEY_SEPARATOR Feature = 5
+	// When a session ends, delete all its ephemeral records with the natural
+	// key sorting too
+	Feature_FEATURE_EPHEMERAL_CLEANUP_NATURAL_SORTING Feature = 6
+	// A delete range covers either regular keys or internal keys: one without an
+	// end stops before the internal keys, and one that covers both gets the
+	// INVALID_ARGUMENT status. One over the internal keys deletes the
+	// notification records, which are not storage entries, instead of rejecting
+	// the write request
+	Feature_FEATURE_DELETE_RANGE_NOTIFICATION_RECORDS Feature = 7
+	// Sequential puts: a part of the sequence without a delta keeps its value,
+	// and an invalid put, e.g. overflowing the sequence, gets the
+	// INVALID_ARGUMENT status instead of rejecting the whole write request
+	Feature_FEATURE_SEQUENCE_KEY_VALIDATION Feature = 8
+	// A put that overwrites a record deletes only the secondary index entries
+	// of the indexes that it drops, and writes only the ones of the indexes that
+	// it adds, instead of deleting and writing again all the entries of the
+	// record
+	Feature_FEATURE_SECONDARY_INDEX_SKIP_UNCHANGED Feature = 9
+	// A split child copies all the data of its parent, instead of filtering the
+	// parent's snapshot and log entries to its hash range, and deletes the
+	// records outside its hash range once the split completes. A child does so
+	// when the term of its parent pins the feature
+	Feature_FEATURE_SPLIT_DEFERRED_FILTER Feature = 10
+	// The leader advertises a commit offset advance to a follower with an
+	// entry-less Append when it has no entry to carry it, as it does to a
+	// split observer: a follower then applies every committed entry while the
+	// shard is idle, instead of leaving the last one until the next write.
+	// The backups taken from a follower depend on it
+	Feature_FEATURE_COMMIT_ADVERTISEMENT Feature = 11
+	// The leader includes the end of the range of a List or a RangeScan request
+	// with end_inclusive, and says so in its responses
+	Feature_FEATURE_RANGE_END_INCLUSIVE Feature = 12
+)
+
+// Enum value maps for Feature.
+var (
+	Feature_name = map[int32]string{
+		0:  "FEATURE_UNKNOWN",
+		1:  "FEATURE_DB_CHECKSUM",
+		2:  "FEATURE_SECONDARY_INDEX_NAME_VALIDATION",
+		3:  "FEATURE_ORDERED_WRITES",
+		4:  "FEATURE_EPHEMERAL_SECONDARY_INDEX_CLEANUP",
+		5:  "FEATURE_SEQUENCE_LAST_KEY_SEPARATOR",
+		6:  "FEATURE_EPHEMERAL_CLEANUP_NATURAL_SORTING",
+		7:  "FEATURE_DELETE_RANGE_NOTIFICATION_RECORDS",
+		8:  "FEATURE_SEQUENCE_KEY_VALIDATION",
+		9:  "FEATURE_SECONDARY_INDEX_SKIP_UNCHANGED",
+		10: "FEATURE_SPLIT_DEFERRED_FILTER",
+		11: "FEATURE_COMMIT_ADVERTISEMENT",
+		12: "FEATURE_RANGE_END_INCLUSIVE",
+	}
+	Feature_value = map[string]int32{
+		"FEATURE_UNKNOWN":                           0,
+		"FEATURE_DB_CHECKSUM":                       1,
+		"FEATURE_SECONDARY_INDEX_NAME_VALIDATION":   2,
+		"FEATURE_ORDERED_WRITES":                    3,
+		"FEATURE_EPHEMERAL_SECONDARY_INDEX_CLEANUP": 4,
+		"FEATURE_SEQUENCE_LAST_KEY_SEPARATOR":       5,
+		"FEATURE_EPHEMERAL_CLEANUP_NATURAL_SORTING": 6,
+		"FEATURE_DELETE_RANGE_NOTIFICATION_RECORDS": 7,
+		"FEATURE_SEQUENCE_KEY_VALIDATION":           8,
+		"FEATURE_SECONDARY_INDEX_SKIP_UNCHANGED":    9,
+		"FEATURE_SPLIT_DEFERRED_FILTER":             10,
+		"FEATURE_COMMIT_ADVERTISEMENT":              11,
+		"FEATURE_RANGE_END_INCLUSIVE":               12,
+	}
+)
+
+func (x Feature) Enum() *Feature {
+	p := new(Feature)
+	*p = x
+	return p
+}
+
+func (x Feature) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Feature) Descriptor() protoreflect.EnumDescriptor {
+	return file_oxia_client_go_metadata_proto_enumTypes[3].Descriptor()
+}
+
+func (Feature) Type() protoreflect.EnumType {
+	return &file_oxia_client_go_metadata_proto_enumTypes[3]
+}
+
+func (x Feature) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Feature.Descriptor instead.
+func (Feature) EnumDescriptor() ([]byte, []int) {
+	return file_oxia_client_go_metadata_proto_rawDescGZIP(), []int{3}
+}
+
 type DataServerIdentity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	 
@@ -421,7 +532,7 @@ type DataServerStatus struct {
 	 
 	State DataServerState `protobuf:"varint,1,opt,name=state,proto3,enum=oxia_client_go.v1.DataServerState" json:"state,omitempty" yaml:"state,omitempty"`
 	 
-	SupportedFeatures []Feature `protobuf:"varint,2,rep,packed,name=supported_features,json=supportedFeatures,proto3,enum=oxia_client_go.replication.Feature" json:"supported_features,omitempty" yaml:"supportedFeatures,omitempty"`
+	SupportedFeatures []Feature `protobuf:"varint,2,rep,packed,name=supported_features,json=supportedFeatures,proto3,enum=oxia_client_go.v1.Feature" json:"supported_features,omitempty" yaml:"supportedFeatures,omitempty"`
 	// The metadata of the data server in the configuration, kept once the data
 	// server leaves it: its replicas keep their labels until they are drained.
 	 
@@ -1397,7 +1508,7 @@ var File_oxia_client_go_metadata_proto protoreflect.FileDescriptor
 
 const file_oxia_client_go_metadata_proto_rawDesc = "" +
 	"\n" +
-	"\x1doxia_client_go/metadata.proto\x12\x11oxia_client_go.v1\x1a oxia_client_go/replication.proto\"j\n" +
+	"\x1doxia_client_go/metadata.proto\x12\x11oxia_client_go.v1\"j\n" +
 	"\x12DataServerIdentity\x12\x17\n" +
 	"\x04name\x18\x01 \x01(\tH\x00R\x04name\x88\x01\x01\x12\x16\n" +
 	"\x06public\x18\x02 \x01(\tR\x06public\x12\x1a\n" +
@@ -1414,10 +1525,10 @@ const file_oxia_client_go_metadata_proto_rawDesc = "" +
 	"\n" +
 	"DataServer\x12A\n" +
 	"\bidentity\x18\x01 \x01(\v2%.oxia_client_go.v1.DataServerIdentityR\bidentity\x12A\n" +
-	"\bmetadata\x18\x02 \x01(\v2%.oxia_client_go.v1.DataServerMetadataR\bmetadata\"\xe3\x01\n" +
+	"\bmetadata\x18\x02 \x01(\v2%.oxia_client_go.v1.DataServerMetadataR\bmetadata\"\xda\x01\n" +
 	"\x10DataServerStatus\x128\n" +
-	"\x05state\x18\x01 \x01(\x0e2\".oxia_client_go.v1.DataServerStateR\x05state\x12R\n" +
-	"\x12supported_features\x18\x02 \x03(\x0e2#.oxia_client_go.replication.FeatureR\x11supportedFeatures\x12A\n" +
+	"\x05state\x18\x01 \x01(\x0e2\".oxia_client_go.v1.DataServerStateR\x05state\x12I\n" +
+	"\x12supported_features\x18\x02 \x03(\x0e2\x1a.oxia_client_go.v1.FeatureR\x11supportedFeatures\x12A\n" +
 	"\bmetadata\x18\x03 \x01(\v2%.oxia_client_go.v1.DataServerMetadataR\bmetadata\":\n" +
 	"\fAntiAffinity\x12\x16\n" +
 	"\x06labels\x18\x01 \x03(\tR\x06labels\x12\x12\n" +
@@ -1527,7 +1638,22 @@ const file_oxia_client_go_metadata_proto_rawDesc = "" +
 	"\x12ShardStatusUnknown\x10\x00\x12\x0f\n" +
 	"\vSteadyState\x10\x01\x12\f\n" +
 	"\bElection\x10\x02\x12\f\n" +
-	"\bDeleting\x10\x03B)Z'github.com/oxia-db/oxia-client-go/protob\x06proto3"
+	"\bDeleting\x10\x03*\xed\x03\n" +
+	"\aFeature\x12\x13\n" +
+	"\x0fFEATURE_UNKNOWN\x10\x00\x12\x17\n" +
+	"\x13FEATURE_DB_CHECKSUM\x10\x01\x12+\n" +
+	"'FEATURE_SECONDARY_INDEX_NAME_VALIDATION\x10\x02\x12\x1a\n" +
+	"\x16FEATURE_ORDERED_WRITES\x10\x03\x12-\n" +
+	")FEATURE_EPHEMERAL_SECONDARY_INDEX_CLEANUP\x10\x04\x12'\n" +
+	"#FEATURE_SEQUENCE_LAST_KEY_SEPARATOR\x10\x05\x12-\n" +
+	")FEATURE_EPHEMERAL_CLEANUP_NATURAL_SORTING\x10\x06\x12-\n" +
+	")FEATURE_DELETE_RANGE_NOTIFICATION_RECORDS\x10\a\x12#\n" +
+	"\x1fFEATURE_SEQUENCE_KEY_VALIDATION\x10\b\x12*\n" +
+	"&FEATURE_SECONDARY_INDEX_SKIP_UNCHANGED\x10\t\x12!\n" +
+	"\x1dFEATURE_SPLIT_DEFERRED_FILTER\x10\n" +
+	"\x12 \n" +
+	"\x1cFEATURE_COMMIT_ADVERTISEMENT\x10\v\x12\x1f\n" +
+	"\x1bFEATURE_RANGE_END_INCLUSIVE\x10\fB)Z'github.com/oxia-db/oxia-client-go/protob\x06proto3"
 
 var (
 	file_oxia_client_go_metadata_proto_rawDescOnce sync.Once
@@ -1541,71 +1667,71 @@ func file_oxia_client_go_metadata_proto_rawDescGZIP() []byte {
 	return file_oxia_client_go_metadata_proto_rawDescData
 }
 
-var file_oxia_client_go_metadata_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_oxia_client_go_metadata_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_oxia_client_go_metadata_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_oxia_client_go_metadata_proto_goTypes = []any{
 	(DataServerState)(0),           // 0: oxia_client_go.v1.DataServerState
 	(SplitPhase)(0),                // 1: oxia_client_go.v1.SplitPhase
 	(ShardStatus)(0),               // 2: oxia_client_go.v1.ShardStatus
-	(*DataServerIdentity)(nil),     // 3: oxia_client_go.v1.DataServerIdentity
-	(*Coordinator)(nil),            // 4: oxia_client_go.v1.Coordinator
-	(*DataServerMetadata)(nil),     // 5: oxia_client_go.v1.DataServerMetadata
-	(*DataServer)(nil),             // 6: oxia_client_go.v1.DataServer
-	(*DataServerStatus)(nil),       // 7: oxia_client_go.v1.DataServerStatus
-	(*AntiAffinity)(nil),           // 8: oxia_client_go.v1.AntiAffinity
-	(*Namespace)(nil),              // 9: oxia_client_go.v1.Namespace
-	(*LoadBalancer)(nil),           // 10: oxia_client_go.v1.LoadBalancer
-	(*AutoSplitConfig)(nil),        // 11: oxia_client_go.v1.AutoSplitConfig
-	(*ClusterConfiguration)(nil),   // 12: oxia_client_go.v1.ClusterConfiguration
-	(*HashRange)(nil),              // 13: oxia_client_go.v1.HashRange
-	(*SplitMetadata)(nil),          // 14: oxia_client_go.v1.SplitMetadata
-	(*EnsembleChangeMetadata)(nil), // 15: oxia_client_go.v1.EnsembleChangeMetadata
-	(*ShardMetadata)(nil),          // 16: oxia_client_go.v1.ShardMetadata
-	(*NamespaceStatus)(nil),        // 17: oxia_client_go.v1.NamespaceStatus
-	(*ClusterStatus)(nil),          // 18: oxia_client_go.v1.ClusterStatus
-	nil,                            // 19: oxia_client_go.v1.DataServerMetadata.LabelsEntry
-	nil,                            // 20: oxia_client_go.v1.ClusterConfiguration.ServerMetadataEntry
-	nil,                            // 21: oxia_client_go.v1.ClusterConfiguration.AnnotationsEntry
-	nil,                            // 22: oxia_client_go.v1.SplitMetadata.ChildLeadersAtBootstrapEntry
-	nil,                            // 23: oxia_client_go.v1.NamespaceStatus.ShardsEntry
-	nil,                            // 24: oxia_client_go.v1.ClusterStatus.NamespacesEntry
-	nil,                            // 25: oxia_client_go.v1.ClusterStatus.DataServersEntry
-	(Feature)(0),                   // 26: oxia_client_go.replication.Feature
+	(Feature)(0),                   // 3: oxia_client_go.v1.Feature
+	(*DataServerIdentity)(nil),     // 4: oxia_client_go.v1.DataServerIdentity
+	(*Coordinator)(nil),            // 5: oxia_client_go.v1.Coordinator
+	(*DataServerMetadata)(nil),     // 6: oxia_client_go.v1.DataServerMetadata
+	(*DataServer)(nil),             // 7: oxia_client_go.v1.DataServer
+	(*DataServerStatus)(nil),       // 8: oxia_client_go.v1.DataServerStatus
+	(*AntiAffinity)(nil),           // 9: oxia_client_go.v1.AntiAffinity
+	(*Namespace)(nil),              // 10: oxia_client_go.v1.Namespace
+	(*LoadBalancer)(nil),           // 11: oxia_client_go.v1.LoadBalancer
+	(*AutoSplitConfig)(nil),        // 12: oxia_client_go.v1.AutoSplitConfig
+	(*ClusterConfiguration)(nil),   // 13: oxia_client_go.v1.ClusterConfiguration
+	(*HashRange)(nil),              // 14: oxia_client_go.v1.HashRange
+	(*SplitMetadata)(nil),          // 15: oxia_client_go.v1.SplitMetadata
+	(*EnsembleChangeMetadata)(nil), // 16: oxia_client_go.v1.EnsembleChangeMetadata
+	(*ShardMetadata)(nil),          // 17: oxia_client_go.v1.ShardMetadata
+	(*NamespaceStatus)(nil),        // 18: oxia_client_go.v1.NamespaceStatus
+	(*ClusterStatus)(nil),          // 19: oxia_client_go.v1.ClusterStatus
+	nil,                            // 20: oxia_client_go.v1.DataServerMetadata.LabelsEntry
+	nil,                            // 21: oxia_client_go.v1.ClusterConfiguration.ServerMetadataEntry
+	nil,                            // 22: oxia_client_go.v1.ClusterConfiguration.AnnotationsEntry
+	nil,                            // 23: oxia_client_go.v1.SplitMetadata.ChildLeadersAtBootstrapEntry
+	nil,                            // 24: oxia_client_go.v1.NamespaceStatus.ShardsEntry
+	nil,                            // 25: oxia_client_go.v1.ClusterStatus.NamespacesEntry
+	nil,                            // 26: oxia_client_go.v1.ClusterStatus.DataServersEntry
 }
 var file_oxia_client_go_metadata_proto_depIdxs = []int32{
-	19, // 0: oxia_client_go.v1.DataServerMetadata.labels:type_name -> oxia_client_go.v1.DataServerMetadata.LabelsEntry
-	3,  // 1: oxia_client_go.v1.DataServer.identity:type_name -> oxia_client_go.v1.DataServerIdentity
-	5,  // 2: oxia_client_go.v1.DataServer.metadata:type_name -> oxia_client_go.v1.DataServerMetadata
+	20, // 0: oxia_client_go.v1.DataServerMetadata.labels:type_name -> oxia_client_go.v1.DataServerMetadata.LabelsEntry
+	4,  // 1: oxia_client_go.v1.DataServer.identity:type_name -> oxia_client_go.v1.DataServerIdentity
+	6,  // 2: oxia_client_go.v1.DataServer.metadata:type_name -> oxia_client_go.v1.DataServerMetadata
 	0,  // 3: oxia_client_go.v1.DataServerStatus.state:type_name -> oxia_client_go.v1.DataServerState
-	26, // 4: oxia_client_go.v1.DataServerStatus.supported_features:type_name -> oxia_client_go.replication.Feature
-	5,  // 5: oxia_client_go.v1.DataServerStatus.metadata:type_name -> oxia_client_go.v1.DataServerMetadata
-	8,  // 6: oxia_client_go.v1.Namespace.anti_affinities:type_name -> oxia_client_go.v1.AntiAffinity
-	9,  // 7: oxia_client_go.v1.ClusterConfiguration.namespaces:type_name -> oxia_client_go.v1.Namespace
-	3,  // 8: oxia_client_go.v1.ClusterConfiguration.servers:type_name -> oxia_client_go.v1.DataServerIdentity
-	20, // 9: oxia_client_go.v1.ClusterConfiguration.server_metadata:type_name -> oxia_client_go.v1.ClusterConfiguration.ServerMetadataEntry
-	10, // 10: oxia_client_go.v1.ClusterConfiguration.load_balancer:type_name -> oxia_client_go.v1.LoadBalancer
-	4,  // 11: oxia_client_go.v1.ClusterConfiguration.coordinators:type_name -> oxia_client_go.v1.Coordinator
-	11, // 12: oxia_client_go.v1.ClusterConfiguration.auto_split:type_name -> oxia_client_go.v1.AutoSplitConfig
-	21, // 13: oxia_client_go.v1.ClusterConfiguration.annotations:type_name -> oxia_client_go.v1.ClusterConfiguration.AnnotationsEntry
+	3,  // 4: oxia_client_go.v1.DataServerStatus.supported_features:type_name -> oxia_client_go.v1.Feature
+	6,  // 5: oxia_client_go.v1.DataServerStatus.metadata:type_name -> oxia_client_go.v1.DataServerMetadata
+	9,  // 6: oxia_client_go.v1.Namespace.anti_affinities:type_name -> oxia_client_go.v1.AntiAffinity
+	10, // 7: oxia_client_go.v1.ClusterConfiguration.namespaces:type_name -> oxia_client_go.v1.Namespace
+	4,  // 8: oxia_client_go.v1.ClusterConfiguration.servers:type_name -> oxia_client_go.v1.DataServerIdentity
+	21, // 9: oxia_client_go.v1.ClusterConfiguration.server_metadata:type_name -> oxia_client_go.v1.ClusterConfiguration.ServerMetadataEntry
+	11, // 10: oxia_client_go.v1.ClusterConfiguration.load_balancer:type_name -> oxia_client_go.v1.LoadBalancer
+	5,  // 11: oxia_client_go.v1.ClusterConfiguration.coordinators:type_name -> oxia_client_go.v1.Coordinator
+	12, // 12: oxia_client_go.v1.ClusterConfiguration.auto_split:type_name -> oxia_client_go.v1.AutoSplitConfig
+	22, // 13: oxia_client_go.v1.ClusterConfiguration.annotations:type_name -> oxia_client_go.v1.ClusterConfiguration.AnnotationsEntry
 	1,  // 14: oxia_client_go.v1.SplitMetadata.phase:type_name -> oxia_client_go.v1.SplitPhase
-	22, // 15: oxia_client_go.v1.SplitMetadata.child_leaders_at_bootstrap:type_name -> oxia_client_go.v1.SplitMetadata.ChildLeadersAtBootstrapEntry
-	3,  // 16: oxia_client_go.v1.EnsembleChangeMetadata.from:type_name -> oxia_client_go.v1.DataServerIdentity
-	3,  // 17: oxia_client_go.v1.EnsembleChangeMetadata.to:type_name -> oxia_client_go.v1.DataServerIdentity
+	23, // 15: oxia_client_go.v1.SplitMetadata.child_leaders_at_bootstrap:type_name -> oxia_client_go.v1.SplitMetadata.ChildLeadersAtBootstrapEntry
+	4,  // 16: oxia_client_go.v1.EnsembleChangeMetadata.from:type_name -> oxia_client_go.v1.DataServerIdentity
+	4,  // 17: oxia_client_go.v1.EnsembleChangeMetadata.to:type_name -> oxia_client_go.v1.DataServerIdentity
 	2,  // 18: oxia_client_go.v1.ShardMetadata.status:type_name -> oxia_client_go.v1.ShardStatus
-	3,  // 19: oxia_client_go.v1.ShardMetadata.leader:type_name -> oxia_client_go.v1.DataServerIdentity
-	3,  // 20: oxia_client_go.v1.ShardMetadata.ensemble:type_name -> oxia_client_go.v1.DataServerIdentity
-	3,  // 21: oxia_client_go.v1.ShardMetadata.removed_nodes:type_name -> oxia_client_go.v1.DataServerIdentity
-	3,  // 22: oxia_client_go.v1.ShardMetadata.pending_delete_shard_nodes:type_name -> oxia_client_go.v1.DataServerIdentity
-	13, // 23: oxia_client_go.v1.ShardMetadata.int32_hash_range:type_name -> oxia_client_go.v1.HashRange
-	14, // 24: oxia_client_go.v1.ShardMetadata.split:type_name -> oxia_client_go.v1.SplitMetadata
-	15, // 25: oxia_client_go.v1.ShardMetadata.ensemble_change:type_name -> oxia_client_go.v1.EnsembleChangeMetadata
-	23, // 26: oxia_client_go.v1.NamespaceStatus.shards:type_name -> oxia_client_go.v1.NamespaceStatus.ShardsEntry
-	24, // 27: oxia_client_go.v1.ClusterStatus.namespaces:type_name -> oxia_client_go.v1.ClusterStatus.NamespacesEntry
-	25, // 28: oxia_client_go.v1.ClusterStatus.data_servers:type_name -> oxia_client_go.v1.ClusterStatus.DataServersEntry
-	5,  // 29: oxia_client_go.v1.ClusterConfiguration.ServerMetadataEntry.value:type_name -> oxia_client_go.v1.DataServerMetadata
-	16, // 30: oxia_client_go.v1.NamespaceStatus.ShardsEntry.value:type_name -> oxia_client_go.v1.ShardMetadata
-	17, // 31: oxia_client_go.v1.ClusterStatus.NamespacesEntry.value:type_name -> oxia_client_go.v1.NamespaceStatus
-	7,  // 32: oxia_client_go.v1.ClusterStatus.DataServersEntry.value:type_name -> oxia_client_go.v1.DataServerStatus
+	4,  // 19: oxia_client_go.v1.ShardMetadata.leader:type_name -> oxia_client_go.v1.DataServerIdentity
+	4,  // 20: oxia_client_go.v1.ShardMetadata.ensemble:type_name -> oxia_client_go.v1.DataServerIdentity
+	4,  // 21: oxia_client_go.v1.ShardMetadata.removed_nodes:type_name -> oxia_client_go.v1.DataServerIdentity
+	4,  // 22: oxia_client_go.v1.ShardMetadata.pending_delete_shard_nodes:type_name -> oxia_client_go.v1.DataServerIdentity
+	14, // 23: oxia_client_go.v1.ShardMetadata.int32_hash_range:type_name -> oxia_client_go.v1.HashRange
+	15, // 24: oxia_client_go.v1.ShardMetadata.split:type_name -> oxia_client_go.v1.SplitMetadata
+	16, // 25: oxia_client_go.v1.ShardMetadata.ensemble_change:type_name -> oxia_client_go.v1.EnsembleChangeMetadata
+	24, // 26: oxia_client_go.v1.NamespaceStatus.shards:type_name -> oxia_client_go.v1.NamespaceStatus.ShardsEntry
+	25, // 27: oxia_client_go.v1.ClusterStatus.namespaces:type_name -> oxia_client_go.v1.ClusterStatus.NamespacesEntry
+	26, // 28: oxia_client_go.v1.ClusterStatus.data_servers:type_name -> oxia_client_go.v1.ClusterStatus.DataServersEntry
+	6,  // 29: oxia_client_go.v1.ClusterConfiguration.ServerMetadataEntry.value:type_name -> oxia_client_go.v1.DataServerMetadata
+	17, // 30: oxia_client_go.v1.NamespaceStatus.ShardsEntry.value:type_name -> oxia_client_go.v1.ShardMetadata
+	18, // 31: oxia_client_go.v1.ClusterStatus.NamespacesEntry.value:type_name -> oxia_client_go.v1.NamespaceStatus
+	8,  // 32: oxia_client_go.v1.ClusterStatus.DataServersEntry.value:type_name -> oxia_client_go.v1.DataServerStatus
 	33, // [33:33] is the sub-list for method output_type
 	33, // [33:33] is the sub-list for method input_type
 	33, // [33:33] is the sub-list for extension type_name
@@ -1618,7 +1744,6 @@ func file_oxia_client_go_metadata_proto_init() {
 	if File_oxia_client_go_metadata_proto != nil {
 		return
 	}
-	file_oxia_client_go_replication_proto_init()
 	file_oxia_client_go_metadata_proto_msgTypes[0].OneofWrappers = []any{}
 	file_oxia_client_go_metadata_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
@@ -1626,7 +1751,7 @@ func file_oxia_client_go_metadata_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_oxia_client_go_metadata_proto_rawDesc), len(file_oxia_client_go_metadata_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,

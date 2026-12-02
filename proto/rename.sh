@@ -14,13 +14,14 @@
 # limitations under the License.
 
 # Renames the files and the proto packages of a proto definition of oxia, from
-# the standard input to the standard output.
+# the standard input to the standard output. The client only has the Feature of the
+# replication protocol: see feature.sh.
 
 set -euo pipefail
 sed -E \
   -e 's#^package io\.oxia\.proto\.v1;#package oxia_client_go.v1;#' \
-  -e 's#^package replication;#package oxia_client_go.replication;#' \
-  -e 's#^import "(client|metadata|replication)\.proto"#import "oxia_client_go/\1.proto"#' \
+  -e '/^import "replication\.proto"/d' \
+  -e 's#^import "(client|metadata)\.proto"#import "oxia_client_go/\1.proto"#' \
   -e 's#^option go_package = .*#option go_package = "github.com/oxia-db/oxia-client-go/proto";#' \
   -e 's#\bio\.oxia\.proto\.v1\.([A-Z])#oxia_client_go.v1.\1#g' \
-  -e 's#([ <(])replication\.([A-Z])#\1oxia_client_go.replication.\2#g'
+  -e 's#([ <(])replication\.([A-Z])#\1\2#g'

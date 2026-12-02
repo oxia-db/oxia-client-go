@@ -58,6 +58,8 @@ OXIA_REF ?= main
 PROTO_URL := https://raw.githubusercontent.com/oxia-db/oxia/$(OXIA_REF)/common/proto
 .PHONY: proto-check
 proto-check:
-	@bash -euo pipefail -c 'for f in client metadata admin replication; do \
+	@bash -euo pipefail -c 'for f in client admin; do \
 	 curl -fsSL $(PROTO_URL)/$$f.proto | proto/rename.sh | diff -u proto/oxia_client_go/$$f.proto -; \
-	done'
+	done; \
+	{ curl -fsSL $(PROTO_URL)/metadata.proto; curl -fsSL $(PROTO_URL)/replication.proto | proto/feature.sh; } | \
+	 proto/rename.sh | diff -u proto/oxia_client_go/metadata.proto -'

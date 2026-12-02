@@ -26,6 +26,27 @@ const (
 	ShardStatusDeleting    = ShardStatus_Deleting
 )
 
+// KeySortingType is how a namespace sorts its keys. See [Namespace.GetKeySortingType].
+type KeySortingType int32
+
+const (
+	KeySortingType_UNKNOWN      KeySortingType = 0 //nolint:revive // The name that protoc generated.
+	KeySortingType_NATURAL      KeySortingType = 1 //nolint:revive // The name that protoc generated.
+	KeySortingType_HIERARCHICAL KeySortingType = 2 //nolint:revive // The name that protoc generated.
+)
+
+// String returns the name of the type.
+func (t KeySortingType) String() string {
+	switch t {
+	case KeySortingType_NATURAL:
+		return "NATURAL"
+	case KeySortingType_HIERARCHICAL:
+		return "HIERARCHICAL"
+	default:
+		return "UNKNOWN"
+	}
+}
+
 func (ds *DataServerIdentity) GetNameOrDefault() string {
 	if ds == nil {
 		return ""
