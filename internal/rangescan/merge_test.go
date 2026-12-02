@@ -12,46 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package rangescan
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
-func TestKeyOrder(t *testing.T) {
-	for _, test := range []struct {
-		a, b string
-		// The expected comparison of a and b for the natural and hierarchical key
-		// sortings, and when the key sorting is not known
-		natural, hierarchical, unknown int
-	}{
-		{"a", "a", 0, 0, 0},
-		{"a0", "a/y/z", +1, -1, -1},
-		{"a/x", "ab/y", -1, +1, -1},
-		{"b/x", "a/y/z", +1, -1, +1},
-		{"a/z", "a/y/z", +1, -1, -1},
-		// The internal keys sort after the other keys
-		{"__oxia/x", "z/z", +1, +1, -1},
-	} {
-		for keySorting, expected := range map[proto.KeySorting]int{
-			proto.KeySorting_KEY_SORTING_NATURAL:      test.natural,
-			proto.KeySorting_KEY_SORTING_HIERARCHICAL: test.hierarchical,
-			proto.KeySorting_KEY_SORTING_UNKNOWN:      test.unknown,
-		} {
-			order := newKeyOrder(keySorting)
-			assert.Equal(t, expected, order.compare(test.a, test.b), "%s: %q vs %q", keySorting, test.a, test.b)
-			assert.Equal(t, -expected, order.compare(test.b, test.a), "%s: %q vs %q", keySorting, test.b, test.a)
-		}
-	}
-}
-
 // A range scan without a partition key merges the records of the shards, which
 // each shard returns in the order of its keys.
-func TestAggregateAndSortRangeScanAcrossShardsKeySorting(t *testing.T) {
+func TestMergeKeySorting(t *testing.T) {
 	for _, test := range []struct {
 		keySorting proto.KeySorting
 		shards     [][]string
@@ -74,21 +49,21 @@ func TestAggregateAndSortRangeScanAcrossShardsKeySorting(t *testing.T) {
 		},
 	} {
 		t.Run(test.keySorting.String(), func(t *testing.T) {
-			channels := make([]chan rangeScanResult, len(test.shards))
+			channels := make([]chan Result[string], len(test.shards))
 			for i, keys := range test.shards {
-				channels[i] = make(chan rangeScanResult, len(keys))
+				channels[i] = make(chan Result[string], len(keys))
 				for _, key := range keys {
-					channels[i] <- rangeScanResult{gr: GetResult{Key: key}}
+					channels[i] <- Result[string]{Value: key, Key: key}
 				}
 				close(channels[i])
 			}
 
-			outCh := make(chan GetResult, 100)
-			aggregateAndSortRangeScanAcrossShards(newKeyOrder(test.keySorting), channels, outCh)
+			outCh := make(chan string, 100)
+			Merge(keyorder.New(test.keySorting), channels, outCh)
 
 			var merged []string
 			for result := range outCh {
-				merged = append(merged, result.Key)
+				merged = append(merged, result)
 			}
 			assert.Equal(t, test.expected, merged)
 		})
@@ -97,7 +72,7 @@ func TestAggregateAndSortRangeScanAcrossShardsKeySorting(t *testing.T) {
 
 // A range scan with an index merges the records of the shards, which each
 // shard returns in the order of their secondary keys.
-func TestAggregateAndSortRangeScanAcrossShardsSecondaryKeys(t *testing.T) {
+func TestMergeSecondaryKeys(t *testing.T) {
 	type record struct{ key, secondaryKey string }
 	for _, test := range []struct {
 		name       string
@@ -138,23 +113,37 @@ func TestAggregateAndSortRangeScanAcrossShardsSecondaryKeys(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			channels := make([]chan rangeScanResult, len(test.shards))
+			channels := make([]chan Result[string], len(test.shards))
 			for i, records := range test.shards {
-				channels[i] = make(chan rangeScanResult, len(records))
+				channels[i] = make(chan Result[string], len(records))
 				for _, r := range records {
-					channels[i] <- rangeScanResult{gr: GetResult{Key: r.key}, secondaryIndexKey: new(r.secondaryKey)}
+					channels[i] <- Result[string]{Value: r.key, Key: r.key, SecondaryIndexKey: new(r.secondaryKey)}
 				}
 				close(channels[i])
 			}
 
-			outCh := make(chan GetResult, 100)
-			aggregateAndSortRangeScanAcrossShards(newKeyOrder(test.keySorting), channels, outCh)
+			outCh := make(chan string, 100)
+			Merge(keyorder.New(test.keySorting), channels, outCh)
 
 			var merged []string
 			for result := range outCh {
-				merged = append(merged, result.Key)
+				merged = append(merged, result)
 			}
 			assert.Equal(t, test.expected, merged)
 		})
 	}
+}
+
+func TestMergeStopsAtTheFirstError(t *testing.T) {
+	failed := make(chan Result[string], 1)
+	failed <- Result[string]{Value: "failed", Err: errors.New("failed")}
+	other := make(chan Result[string], 1)
+	other <- Result[string]{Value: "z", Key: "z"}
+
+	outCh := make(chan string, 100)
+	Merge(keyorder.New(proto.KeySorting_KEY_SORTING_NATURAL), []chan Result[string]{failed, other}, outCh)
+
+	assert.Equal(t, "failed", <-outCh)
+	_, open := <-outCh
+	assert.False(t, open)
 }

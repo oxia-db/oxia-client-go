@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package sequence
 
 import (
 	"context"
@@ -86,9 +86,9 @@ func (b *resetCountingBackOff) Reset() {
 	b.BackOff.Reset()
 }
 
-func newTestSequenceUpdates(stream *sequenceUpdatesTestStream) (*sequenceUpdates, *resetCountingBackOff) {
+func newTestSequenceUpdates(stream *sequenceUpdatesTestStream) (*updates, *resetCountingBackOff) {
 	bo := &resetCountingBackOff{BackOff: time2.NewBackOff(context.Background())}
-	return &sequenceUpdates{
+	return &updates{
 		prefixKey:    "a",
 		partitionKey: "x",
 		ch:           make(chan string),

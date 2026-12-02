@@ -15,7 +15,6 @@
 package oxia
 
 import (
-	"container/heap"
 	"context"
 	"fmt"
 	"sync"
@@ -25,14 +24,16 @@ import (
 	"go.uber.org/multierr"
 	"google.golang.org/grpc"
 
-	commonbatch "github.com/oxia-db/oxia-client-go/batch"
-	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
-
 	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/batch"
+	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
+	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
+	"github.com/oxia-db/oxia-client-go/internal/rangescan"
+	"github.com/oxia-db/oxia-client-go/internal/sequence"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -418,14 +419,14 @@ func (c *clientImpl) doSingleShardGet(key string, opts *getOptions, ch chan GetR
 	})
 }
 
-func compareGetResponse(order keyOrder, a, b *proto.GetResponse) int {
+func compareGetResponse(order keyorder.Order, a, b *proto.GetResponse) int {
 	if a.SecondaryIndexKey != nil && b.SecondaryIndexKey != nil {
-		c := order.compare(a.GetSecondaryIndexKey(), b.GetSecondaryIndexKey())
+		c := order.Compare(a.GetSecondaryIndexKey(), b.GetSecondaryIndexKey())
 		if c != 0 {
 			return c
 		}
 	}
-	return order.compare(a.GetKey(), b.GetKey())
+	return order.Compare(a.GetKey(), b.GetKey())
 }
 
 func validateComparisonType(c proto.KeyComparisonType) error {
@@ -445,7 +446,7 @@ var keyNotFound = &proto.GetResponse{
 	Status: proto.Status_KEY_NOT_FOUND,
 }
 
-func selectResponse(kc proto.KeyComparisonType, order keyOrder, selected *proto.GetResponse,
+func selectResponse(kc proto.KeyComparisonType, order keyorder.Order, selected *proto.GetResponse,
 	response *proto.GetResponse) *proto.GetResponse {
 	if response != nil && response.Status == proto.Status_OK {
 		switch kc {
@@ -496,7 +497,7 @@ func (c *clientImpl) doMultiShardGet(key string, options *getOptions, ch chan Ge
 // get: the first error wins and terminates the result channel, discarding the
 // remaining responses; otherwise the best response for the comparison type is
 // selected once every shard has responded.
-func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, order keyOrder, numShards int,
+func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, order keyorder.Order, numShards int,
 	ch chan GetResult) func(*proto.GetResponse, error) {
 	m := sync.Mutex{}
 	counter := numShards
@@ -661,24 +662,29 @@ func (c *clientImpl) RangeScan(ctx context.Context, minKeyInclusive string, maxK
 	} else {
 		// Do the list on all shards and aggregate the responses
 		shardIDs := c.shardManager.GetAll()
-		channels := make([]chan rangeScanResult, len(shardIDs))
+		channels := make([]chan rangescan.Result[GetResult], len(shardIDs))
 		scanCtx, cancel := context.WithCancel(ctx)
 
 		for i, shardId := range shardIDs {
 			shardIdPtr := shardId
-			ch := make(chan rangeScanResult)
+			ch := make(chan rangescan.Result[GetResult])
 			channels[i] = ch
 			go func() {
 				c.rangeScanFromShard(scanCtx, minKeyInclusive, maxKeyExclusive, opts, shardIdPtr,
 					func(result GetResult, secondaryIndexKey *string) {
-						ch <- rangeScanResult{result, secondaryIndexKey}
+						ch <- rangescan.Result[GetResult]{
+							Value:             result,
+							Key:               result.Key,
+							SecondaryIndexKey: secondaryIndexKey,
+							Err:               result.Err,
+						}
 					})
 				close(ch)
 			}()
 		}
 
 		go func() {
-			aggregateAndSortRangeScanAcrossShards(c.keyOrder(), channels, outCh)
+			rangescan.Merge(c.keyOrder(), channels, outCh)
 
 			// The merge stops at the first error: cancel the scans of the other
 			// shards, and drain the results they wait to send until they end
@@ -699,46 +705,7 @@ func (c *clientImpl) GetSequenceUpdates(ctx context.Context, prefixKey string, o
 		return nil, errors.Wrap(ErrInvalidOptions, "partitionKey is required")
 	}
 
-	return newSequenceUpdates(ctx, c.ctx, prefixKey, *opts.partitionKey, c.rpcProvider, c.shardManager), nil
-}
-
-// We do range scan on all the shards, and we need to always pick the lowest key
-// across all the shards. With an index, the shards return the records in the
-// order of their secondary keys, so we pick the lowest secondary key first.
-func aggregateAndSortRangeScanAcrossShards(order keyOrder, channels []chan rangeScanResult, outCh chan GetResult) {
-	h := &ResultHeap{order: order}
-	heap.Init(h)
-
-	// First make sure we have 1 key from each channel
-	for _, ch := range channels {
-		if r, ok := <-ch; ok {
-			heap.Push(h, newResultAndChannel(order, r, ch))
-		}
-	}
-
-	// Now that we have something from each channel, iterate by picking the
-	// result with the lowest key and then reading again from that same
-	// channel
-	for h.Len() > 0 {
-		r := h.results[0]
-
-		outCh <- r.gr
-
-		if r.gr.Err != nil {
-			close(outCh)
-			return
-		}
-
-		// read again from same channel
-		if next, ok := <-r.ch; ok {
-			h.results[0] = newResultAndChannel(order, next, r.ch)
-			heap.Fix(h, 0)
-		} else {
-			heap.Pop(h)
-		}
-	}
-
-	close(outCh)
+	return sequence.NewUpdates(ctx, c.ctx, prefixKey, *opts.partitionKey, c.rpcProvider, c.shardManager), nil
 }
 
 func (c *clientImpl) closeNotifications() error {
@@ -753,8 +720,8 @@ func (c *clientImpl) closeNotifications() error {
 	return err
 }
 
-func (c *clientImpl) keyOrder() keyOrder {
-	return newKeyOrder(c.shardManager.KeySorting())
+func (c *clientImpl) keyOrder() keyorder.Order {
+	return keyorder.New(c.shardManager.KeySorting())
 }
 
 func (c *clientImpl) getShardForKey(key string, options baseOptionsIf) int64 {
@@ -776,4 +743,99 @@ func (c *clientImpl) GetNotifications() (Notifications, error) {
 	c.notifications = append(c.notifications, nm)
 
 	return nm, nil
+}
+
+func toPutResult(originalKey string, r *proto.PutResponse) PutResult {
+	if err := toError(r.Status); err != nil {
+		return PutResult{
+			Err: err,
+		}
+	}
+	pr := PutResult{
+		Version: toVersion(r.Version),
+	}
+
+	if r.Key != nil {
+		pr.Key = r.GetKey()
+	} else {
+		pr.Key = originalKey
+	}
+
+	return pr
+}
+
+func toDeleteResult(r *proto.DeleteResponse) error {
+	return toError(r.Status)
+}
+
+func toDeleteRangeResult(r *proto.DeleteRangeResponse) error {
+	return toError(r.Status)
+}
+
+func toGetResult(r *proto.GetResponse, originalKey string, err error) GetResult {
+	if err != nil {
+		return GetResult{Err: err}
+	}
+
+	if err := toError(r.Status); err != nil {
+		return GetResult{
+			Err: err,
+		}
+	}
+	gr := GetResult{
+		Value:   r.Value,
+		Version: toVersion(r.Version),
+	}
+
+	if r.Key != nil {
+		gr.Key = r.GetKey()
+	} else {
+		gr.Key = originalKey
+	}
+
+	return gr
+}
+
+func toVersion(version *proto.Version) Version {
+	v := Version{
+		VersionId:          version.VersionId,
+		ModificationsCount: version.ModificationsCount,
+		CreatedTimestamp:   version.CreatedTimestamp,
+		ModifiedTimestamp:  version.ModifiedTimestamp,
+		Ephemeral:          version.SessionId != nil,
+	}
+	if version.ClientIdentity != nil {
+		v.ClientIdentity = *version.ClientIdentity
+	}
+	if version.SessionId != nil {
+		v.SessionId = *version.SessionId
+	}
+
+	return v
+}
+
+func toError(status proto.Status) error {
+	switch status {
+	case proto.Status_OK:
+		return nil
+	case proto.Status_UNEXPECTED_VERSION_ID:
+		return ErrUnexpectedVersionId
+	case proto.Status_KEY_NOT_FOUND:
+		return ErrKeyNotFound
+	case proto.Status_INVALID_ARGUMENT:
+		return ErrInvalidOptions
+	default:
+		return ErrUnknownStatus
+	}
+}
+
+func toSecondaryIndexes(secondaryIndexes []*secondaryIdxOption) (res []*proto.SecondaryIndex) {
+	for _, si := range secondaryIndexes {
+		res = append(res, &proto.SecondaryIndex{
+			IndexName:    si.indexName,
+			SecondaryKey: si.secondaryKey,
+		})
+	}
+
+	return res
 }
