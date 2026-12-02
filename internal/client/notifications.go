@@ -40,8 +40,11 @@ import (
 // subscriptions to the shards that replaced it take over.
 var errShardSplit = errors.New("oxia: the shard was split")
 
-type notifications struct {
-	multiplexCh  chan *Notification
+// Notifications are the subscriptions to the notifications of all the shards,
+// merged and converted.
+type Notifications[T any] struct {
+	multiplexCh  chan T
+	convert      func(key string, notification *proto.Notification) T
 	shardManager shard.Manager
 	rpcProvider  rpc.Provider
 
@@ -57,9 +60,11 @@ type notifications struct {
 	cancelMultiplexChanClosed context.CancelFunc
 }
 
-func newNotifications(ctx context.Context, options Options, rpcProvider rpc.Provider, shardManager shard.Manager) (*notifications, error) {
-	nm := &notifications{
-		multiplexCh:  make(chan *Notification, 100),
+func newNotifications[T any](ctx context.Context, options Options, rpcProvider rpc.Provider, shardManager shard.Manager,
+	convert func(key string, notification *proto.Notification) T) (*Notifications[T], error) {
+	nm := &Notifications[T]{
+		multiplexCh:  make(chan T, 100),
+		convert:      convert,
 		shardManager: shardManager,
 		rpcProvider:  rpcProvider,
 	}
@@ -106,11 +111,11 @@ func newNotifications(ctx context.Context, options Options, rpcProvider rpc.Prov
 	return nm, nil
 }
 
-func (nm *notifications) Ch() <-chan *Notification {
+func (nm *Notifications[T]) Ch() <-chan T {
 	return nm.multiplexCh
 }
 
-func (nm *notifications) Close() error {
+func (nm *Notifications[T]) Close() error {
 	// Interrupt the go-routines receiving notifications on all the shards
 	nm.cancel()
 
@@ -136,10 +141,10 @@ type shardInit struct {
 }
 
 // Manages the notifications for a specific shard.
-type shardNotificationsManager struct {
+type shardNotificationsManager[T any] struct {
 	shard              int64
 	ctx                context.Context
-	nm                 *notifications
+	nm                 *Notifications[T]
 	backoff            backoff.BackOff
 	lastOffsetReceived int64
 	initialized        bool
@@ -152,8 +157,8 @@ type shardNotificationsManager struct {
 // newShardNotificationsManager starts the subscription to a shard: from the
 // batch after startOffsetExclusive, or from the batch that the subscription
 // receives first, which only initializes it, when startOffsetExclusive is nil.
-func newShardNotificationsManager(shardId int64, nm *notifications, startOffsetExclusive *int64, init *shardInit) {
-	snm := &shardNotificationsManager{
+func newShardNotificationsManager[T any](shardId int64, nm *Notifications[T], startOffsetExclusive *int64, init *shardInit) {
+	snm := &shardNotificationsManager[T]{
 		shard:              shardId,
 		ctx:                nm.ctx,
 		nm:                 nm,
@@ -181,7 +186,7 @@ func newShardNotificationsManager(shardId int64, nm *notifications, startOffsetE
 	)
 }
 
-func (snm *shardNotificationsManager) getNotificationsWithRetries() { //nolint:revive
+func (snm *shardNotificationsManager[T]) getNotificationsWithRetries() { //nolint:revive
 	// A change of the shard map ends the wait for the next attempt: it can be
 	// the split of the shard
 	timer := &rpc.ShardMapTimer{}
@@ -219,7 +224,7 @@ func (snm *shardNotificationsManager) getNotificationsWithRetries() { //nolint:r
 
 // split reports whether the shard was split: it is no longer in the shard map,
 // and other shards replaced it.
-func (snm *shardNotificationsManager) split() bool {
+func (snm *shardNotificationsManager[T]) split() bool {
 	shardManager := snm.nm.shardManager
 	return !shardManager.Exists(snm.shard) && len(currentSuccessors(shardManager, snm.shard)) > 0
 }
@@ -228,7 +233,7 @@ func (snm *shardNotificationsManager) split() bool {
 // split, from the last batch received from it: each of them holds the batches
 // of the shard up to its last one, and delivers their notifications on its side
 // of the split, before its own.
-func (snm *shardNotificationsManager) followSplit() {
+func (snm *shardNotificationsManager[T]) followSplit() {
 	if snm.ctx.Err() != nil {
 		return
 	}
@@ -258,7 +263,7 @@ func (snm *shardNotificationsManager) followSplit() {
 // cancelOnSplit cancels the stream of the subscription when the shard map,
 // from the one whose change closes changed, no longer has the shard because it
 // was split: the stream doesn't end by itself, until the shard is deleted.
-func (snm *shardNotificationsManager) cancelOnSplit(ctx context.Context, cancel context.CancelFunc,
+func (snm *shardNotificationsManager[T]) cancelOnSplit(ctx context.Context, cancel context.CancelFunc,
 	changed <-chan struct{}) {
 	for {
 		select {
@@ -274,7 +279,7 @@ func (snm *shardNotificationsManager) cancelOnSplit(ctx context.Context, cancel 
 	}
 }
 
-func (snm *shardNotificationsManager) multiplexNotificationBatch(nb *proto.NotificationBatch) error {
+func (snm *shardNotificationsManager[T]) multiplexNotificationBatch(nb *proto.NotificationBatch) error {
 	if !snm.initialized {
 		snm.log.Debug("Initialized the notification manager")
 
@@ -291,16 +296,16 @@ func (snm *shardNotificationsManager) multiplexNotificationBatch(nb *proto.Notif
 	}
 
 	for _, entry := range nb.Notifications {
-		if err := snm.deliver(convertNotification(entry.GetKey(), entry.Value)); err != nil {
+		if err := snm.deliver(entry.GetKey(), entry.Value); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (snm *shardNotificationsManager) deliver(notification *Notification) error {
+func (snm *shardNotificationsManager[T]) deliver(key string, notification *proto.Notification) error {
 	select {
-	case snm.nm.multiplexCh <- notification:
+	case snm.nm.multiplexCh <- snm.nm.convert(key, notification):
 		return nil
 
 	// Unblock from channel write when we're closing down
@@ -311,7 +316,7 @@ func (snm *shardNotificationsManager) deliver(notification *Notification) error 
 
 // streamError returns the error that ends an attempt whose stream failed with
 // err.
-func (snm *shardNotificationsManager) streamError(err error) error {
+func (snm *shardNotificationsManager[T]) streamError(err error) error {
 	if snm.ctx.Err() != nil {
 		return snm.ctx.Err()
 	}
@@ -321,7 +326,7 @@ func (snm *shardNotificationsManager) streamError(err error) error {
 	return err
 }
 
-func (snm *shardNotificationsManager) getNotifications() error {
+func (snm *shardNotificationsManager[T]) getNotifications() error {
 	// Taken before the shard is looked up: a split from then on ends the
 	// stream
 	changed := snm.nm.shardManager.Changed()
@@ -396,39 +401,11 @@ func (snm *shardNotificationsManager) getNotifications() error {
 // notifyMissed tells the user that the subscription missed notifications of
 // the shard, after offset fromExclusive and up to offset toInclusive: the
 // retention deleted them before the subscription could read them.
-func (snm *shardNotificationsManager) notifyMissed(fromExclusive int64, toInclusive int64) error {
+func (snm *shardNotificationsManager[T]) notifyMissed(fromExclusive int64, toInclusive int64) error {
 	snm.log.Warn(
 		"Missed notifications that the retention deleted before they were read",
 		slog.Int64("from-offset-exclusive", fromExclusive),
 		slog.Int64("to-offset-inclusive", toInclusive),
 	)
-	return snm.deliver(&Notification{Type: NotificationsMissed, VersionId: -1})
-}
-
-func convertNotificationType(t proto.NotificationType) NotificationType {
-	switch t {
-	case proto.NotificationType_KEY_CREATED:
-		return KeyCreated
-	case proto.NotificationType_KEY_MODIFIED:
-		return KeyModified
-	case proto.NotificationType_KEY_DELETED:
-		return KeyDeleted
-	case proto.NotificationType_KEY_RANGE_DELETED:
-		return KeyRangeRangeDeleted
-	default:
-		panic("Invalid notification type")
-	}
-}
-
-func convertNotification(key string, n *proto.Notification) *Notification {
-	versionId := int64(-1)
-	if n.VersionId != nil {
-		versionId = *n.VersionId
-	}
-	return &Notification{
-		Type:        convertNotificationType(n.Type),
-		Key:         key,
-		VersionId:   versionId,
-		KeyRangeEnd: n.GetKeyRangeLast(),
-	}
+	return snm.deliver("", nil)
 }

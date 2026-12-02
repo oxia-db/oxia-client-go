@@ -15,7 +15,6 @@
 package rangescan
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -136,7 +135,7 @@ func TestMergeSecondaryKeys(t *testing.T) {
 
 func TestMergeStopsAtTheFirstError(t *testing.T) {
 	failed := make(chan Result[string], 1)
-	failed <- Result[string]{Value: "failed", Err: errors.New("failed")}
+	failed <- Result[string]{Value: "failed", Failed: true}
 	other := make(chan Result[string], 1)
 	other <- Result[string]{Value: "z", Key: "z"}
 

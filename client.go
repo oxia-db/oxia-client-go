@@ -36,7 +36,11 @@ func NewAsyncClient(serviceAddress string, opts ...ClientOption) (AsyncClient, e
 	if err != nil {
 		return nil, err
 	}
-	return client.NewAsyncClient(options)
+	c, err := client.NewClient(options)
+	if err != nil {
+		return nil, err
+	}
+	return &asyncClient{c}, nil
 }
 
 // AsyncClient Oxia client with methods suitable for asynchronous operations.
@@ -204,9 +208,9 @@ type SyncClient interface {
 //
 //	client, err := oxia.NewSyncClient("my-oxia-service:6648", oxia.WithRequestTimeout(30*time.Second))
 func NewSyncClient(serviceAddress string, opts ...ClientOption) (SyncClient, error) {
-	options, err := newClientOptions(serviceAddress, append([]ClientOption{WithBatchLinger(0)}, opts...)...)
+	asyncClient, err := NewAsyncClient(serviceAddress, append([]ClientOption{WithBatchLinger(0)}, opts...)...)
 	if err != nil {
 		return nil, err
 	}
-	return client.NewSyncClient(options)
+	return newSyncClient(asyncClient), nil
 }

@@ -225,3 +225,43 @@ func TestNewClientInvalidOption(t *testing.T) {
 	_, err = NewAsyncClient("localhost:6648", WithRequestTimeout(0))
 	assert.ErrorIs(t, err, ErrInvalidOptionRequestTimeout)
 }
+
+func TestSecondaryIndexNameValidation(t *testing.T) {
+	_, err := newPutOptions([]PutOption{SecondaryIndex("tenant/users", "email")})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "must not contain '/'")
+
+	_, err = newPutOptions([]PutOption{SecondaryIndex("tenant", "users/email")})
+	assert.NoError(t, err)
+}
+
+func TestSequenceKeysDeltasValidation(t *testing.T) {
+	_, err := newPutOptions([]PutOption{SequenceKeysDeltas(1)})
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "requires PartitionKey()")
+
+	_, err = newPutOptions([]PutOption{SequenceKeysDeltas(1), PartitionKey("p"), ExpectedVersionId(1)})
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "does not allow to specify an ExpectedVersionId")
+
+	_, err = newPutOptions([]PutOption{SequenceKeysDeltas(0, 1), PartitionKey("p")})
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "first delta in sequence keys delta must always be > 0")
+
+	putOpts, err := newPutOptions([]PutOption{SequenceKeysDeltas(1, 0), PartitionKey("p")})
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{1, 0}, putOpts.SequenceKeysDeltas)
+}
+
+func TestShowInternalKeysAppliesToListAndRangeScanOnly(t *testing.T) {
+	assert.True(t, newListOptions([]ListOption{ShowInternalKeys(true)}).ShowInternalKeys)
+	assert.True(t, newRangeScanOptions([]RangeScanOption{ShowInternalKeys(true)}).ShowInternalKeys)
+	assert.Equal(t, newGetOptions(nil), newGetOptions([]GetOption{ShowInternalKeys(true)}))
+}
+
+func TestEndInclusiveAppliesToListAndRangeScanOnly(t *testing.T) {
+	assert.True(t, newListOptions([]ListOption{EndInclusive()}).EndInclusive)
+	assert.True(t, newRangeScanOptions([]RangeScanOption{EndInclusive()}).EndInclusive)
+	assert.Equal(t, newGetOptions(nil), newGetOptions([]GetOption{EndInclusive()}))
+}

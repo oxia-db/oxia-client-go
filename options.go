@@ -17,9 +17,11 @@ package oxia
 import (
 	"crypto/tls"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -28,6 +30,7 @@ import (
 	"github.com/oxia-db/oxia-client-go/auth"
 	"github.com/oxia-db/oxia-client-go/internal/client"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 const (
@@ -203,65 +206,186 @@ func WithSessionKeepAliveTicker(ticker time.Duration) ClientOption {
 }
 
 // BaseOption is an option that applies to all the client operations.
-type BaseOption = client.BaseOption
+type BaseOption interface {
+	PutOption
+	GetOption
+	DeleteOption
+	DeleteRangeOption
+	ListOption
+	RangeScanOption
+	GetSequenceUpdatesOption
+}
+
+// --------------------------------------------------------------------------------------------
+
+type partitionKeyOpt struct {
+	partitionKey *string
+}
+
+func (o *partitionKeyOpt) applyPut(opts *client.PutOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyDelete(opts *client.DeleteOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyDeleteRange(opts *client.DeleteRangeOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyGet(opts *client.GetOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyList(opts *client.ListOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyGetSequenceUpdates(opts *client.GetSequenceUpdatesOptions) {
+	opts.PartitionKey = o.partitionKey
+}
 
 // PartitionKey overrides the partition routing with the specified `partitionKey` instead
 // of the regular record key.
 // Records with the same partitionKey will always be guaranteed to be co-located in the
 // same Oxia shard.
 func PartitionKey(partitionKey string) BaseOption {
-	return client.PartitionKey(partitionKey)
+	return &partitionKeyOpt{
+		partitionKey: &partitionKey,
+	}
 }
 
 // GetOption represents an option for the [SyncClient.Get] operation.
-type GetOption = client.GetOption
+type GetOption interface {
+	applyGet(opts *client.GetOptions)
+}
+
+func newGetOptions(opts []GetOption) *client.GetOptions {
+	getOpts := &client.GetOptions{
+		IncludeValue: true,
+	}
+	for _, opt := range opts {
+		opt.applyGet(getOpts)
+	}
+	return getOpts
+}
+
+type getComparisonType struct {
+	comparisonType proto.KeyComparisonType
+}
+
+func (t *getComparisonType) applyGet(opts *client.GetOptions) {
+	opts.ComparisonType = t.comparisonType
+}
 
 // ComparisonEqual sets the Get() operation to compare the stored key for equality.
 func ComparisonEqual() GetOption {
-	return client.ComparisonEqual()
+	return &getComparisonType{proto.KeyComparisonType_EQUAL}
 }
 
 // ComparisonFloor option will make the get operation to search for the record whose
 // key is the highest key <= to the supplied key.
 func ComparisonFloor() GetOption {
-	return client.ComparisonFloor()
+	return &getComparisonType{proto.KeyComparisonType_FLOOR}
 }
 
 // ComparisonCeiling option will make the get operation to search for the record whose
 // key is the lowest key >= to the supplied key.
 func ComparisonCeiling() GetOption {
-	return client.ComparisonCeiling()
+	return &getComparisonType{proto.KeyComparisonType_CEILING}
 }
 
 // ComparisonLower option will make the get operation to search for the record whose
 // key is strictly < to the supplied key.
 func ComparisonLower() GetOption {
-	return client.ComparisonLower()
+	return &getComparisonType{proto.KeyComparisonType_LOWER}
 }
 
 // ComparisonHigher option will make the get operation to search for the record whose
 // key is strictly > to the supplied key.
 func ComparisonHigher() GetOption {
-	return client.ComparisonHigher()
+	return &getComparisonType{proto.KeyComparisonType_HIGHER}
+}
+
+type includeValue struct {
+	includeValue bool
+}
+
+func (t *includeValue) applyGet(opts *client.GetOptions) {
+	opts.IncludeValue = t.includeValue
+}
+
+func (t *includeValue) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.IncludeValue = t.includeValue
 }
 
 // ReadOption is an option of the operations that read records: Get and RangeScan.
-type ReadOption = client.ReadOption
+type ReadOption interface {
+	GetOption
+	RangeScanOption
+}
 
 // IncludeValue includes or excludes the values of the records that Get and RangeScan return. Without
 // the values, they return the keys and the versions. Older servers send the values of a RangeScan
 // anyway, and the client drops them.
 func IncludeValue(include bool) ReadOption {
-	return client.IncludeValue(include)
+	return &includeValue{
+		includeValue: include,
+	}
 }
 
 // PutOption represents an option for the [SyncClient.Put] operation.
-type PutOption = client.PutOption
+type PutOption interface {
+	applyPut(opts *client.PutOptions)
+}
+
+func newPutOptions(opts []PutOption) (*client.PutOptions, error) {
+	putOpts := &client.PutOptions{}
+	for _, opt := range opts {
+		opt.applyPut(putOpts)
+	}
+
+	for _, secondaryIndex := range putOpts.SecondaryIndexes {
+		if strings.IndexByte(secondaryIndex.IndexName, '/') >= 0 {
+			return nil, errors.Wrapf(ErrInvalidOptions,
+				"secondary index name %q must not contain '/'", secondaryIndex.IndexName)
+		}
+	}
+
+	if len(putOpts.SequenceKeysDeltas) > 0 {
+		if putOpts.PartitionKey == nil {
+			return nil, errors.Wrap(ErrInvalidOptions, "usage of sequential keys requires PartitionKey() to be set")
+		}
+
+		if putOpts.ExpectedVersionId != nil {
+			return nil, errors.Wrap(ErrInvalidOptions, "usage of sequential keys does not allow to specify an ExpectedVersionId")
+		}
+
+		if putOpts.SequenceKeysDeltas[0] == 0 {
+			return nil, errors.Wrap(ErrInvalidOptions, "first delta in sequence keys delta must always be > 0")
+		}
+	}
+
+	return putOpts, nil
+}
 
 // ExpectedRecordNotExists Marks that the put operation should only be successful
 // if the record does not exist yet.
 func ExpectedRecordNotExists() PutOption {
-	return client.ExpectedRecordNotExists()
+	return &expectedVersionId{VersionIdNotExists}
+}
+
+type ephemeral struct{}
+
+var ephemeralFlag = &ephemeral{}
+
+func (*ephemeral) applyPut(opts *client.PutOptions) {
+	opts.Ephemeral = true
 }
 
 // Ephemeral marks the record to be created as an ephemeral record.
@@ -273,7 +397,15 @@ func ExpectedRecordNotExists() PutOption {
 // Application can control the session behavior by setting the session timeout
 // appropriately with [WithSessionTimeout] option when creating the client instance.
 func Ephemeral() PutOption {
-	return client.Ephemeral()
+	return ephemeralFlag
+}
+
+type sequenceKeysDeltas struct {
+	sequenceKeysDeltas []uint64
+}
+
+func (s *sequenceKeysDeltas) applyPut(opts *client.PutOptions) {
+	opts.SequenceKeysDeltas = s.sequenceKeysDeltas
 }
 
 // SequenceKeysDeltas will request that the final record key to be
@@ -285,7 +417,19 @@ func Ephemeral() PutOption {
 // SequenceKeysDeltas also requires that a [PartitionKey] option is
 // provided.
 func SequenceKeysDeltas(delta ...uint64) PutOption {
-	return client.SequenceKeysDeltas(delta...)
+	return &sequenceKeysDeltas{delta}
+}
+
+type secondaryIdxOption struct {
+	indexName    string
+	secondaryKey string
+}
+
+func (s *secondaryIdxOption) applyPut(opts *client.PutOptions) {
+	opts.SecondaryIndexes = append(opts.SecondaryIndexes, &proto.SecondaryIndex{
+		IndexName:    s.indexName,
+		SecondaryKey: s.secondaryKey,
+	})
 }
 
 // SecondaryIndex lets users specify additional keys to index the record.
@@ -294,35 +438,130 @@ func SequenceKeysDeltas(delta ...uint64) PutOption {
 // Multiple secondary indexes can be passed on the same record, even
 // reusing multiple times the same indexName.
 func SecondaryIndex(indexName string, secondaryKey string) PutOption {
-	return client.SecondaryIndex(indexName, secondaryKey)
+	return &secondaryIdxOption{indexName, secondaryKey}
 }
 
 // DeleteOption represents an option for the [SyncClient.Delete] operation.
-type DeleteOption = client.DeleteOption
+type DeleteOption interface {
+	PutOption
+	applyDelete(opts *client.DeleteOptions)
+}
+
+func newDeleteOptions(opts []DeleteOption) *client.DeleteOptions {
+	deleteOpts := &client.DeleteOptions{}
+	for _, opt := range opts {
+		opt.applyDelete(deleteOpts)
+	}
+	return deleteOpts
+}
 
 // ExpectedVersionId Marks that the operation should only be successful
 // if the versionId of the record stored in the server matches the expected one.
 func ExpectedVersionId(versionId int64) DeleteOption {
-	return client.ExpectedVersionId(versionId)
+	return &expectedVersionId{versionId}
+}
+
+type expectedVersionId struct {
+	versionId int64
+}
+
+func (e *expectedVersionId) applyPut(opts *client.PutOptions) {
+	opts.ExpectedVersionId = &e.versionId
+}
+
+func (e *expectedVersionId) applyDelete(opts *client.DeleteOptions) {
+	opts.ExpectedVersionId = &e.versionId
 }
 
 // DeleteRangeOption represents an option for the [SyncClient.Delete] operation.
-type DeleteRangeOption = client.DeleteRangeOption
+type DeleteRangeOption interface {
+	applyDeleteRange(opts *client.DeleteRangeOptions)
+}
+
+func newDeleteRangeOptions(opts []DeleteRangeOption) *client.DeleteRangeOptions {
+	deleteRangeOpts := &client.DeleteRangeOptions{}
+	for _, opt := range opts {
+		opt.applyDeleteRange(deleteRangeOpts)
+	}
+	return deleteRangeOpts
+}
 
 // ListOption represents an option for the [SyncClient.List] operation.
-type ListOption = client.ListOption
+type ListOption interface {
+	applyList(opts *client.ListOptions)
+	applyRangeScan(opts *client.RangeScanOptions)
+	applyGet(opts *client.GetOptions)
+}
+
+func newListOptions(opts []ListOption) *client.ListOptions {
+	listOpts := &client.ListOptions{}
+	for _, opt := range opts {
+		opt.applyList(listOpts)
+	}
+	return listOpts
+}
+
+type useIndex struct {
+	indexName string
+}
+
+func (u *useIndex) applyList(opts *client.ListOptions) {
+	opts.SecondaryIndexName = &u.indexName
+}
+
+func (u *useIndex) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.SecondaryIndexName = &u.indexName
+}
+
+func (u *useIndex) applyGet(opts *client.GetOptions) {
+	opts.SecondaryIndexName = &u.indexName
+}
 
 // UseIndex selects the secondary index used to interpret keys and key ranges
 // in Get, List, and RangeScan operations. Index names must not contain '/'.
 // Returned record keys remain the corresponding primary keys.
 func UseIndex(indexName string) ListOption {
-	return client.UseIndex(indexName)
+	return &useIndex{indexName}
+}
+
+// ///////////////////////////////////////////////////////////////////////////////////
+
+type showInternalKeys struct {
+	showInternalKeys bool
+}
+
+func (u *showInternalKeys) applyList(opts *client.ListOptions) {
+	opts.ShowInternalKeys = u.showInternalKeys
+}
+
+func (u *showInternalKeys) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.ShowInternalKeys = u.showInternalKeys
+}
+
+func (*showInternalKeys) applyGet(*client.GetOptions) {
+	// No-op
 }
 
 // ShowInternalKeys controls where to list Oxia's own internal keys.
 // By default, only user's keys are returned.
 func ShowInternalKeys(show bool) ListOption {
-	return client.ShowInternalKeys(show)
+	return &showInternalKeys{show}
+}
+
+// ///////////////////////////////////////////////////////////////////////////////////
+
+type endInclusive struct{}
+
+func (endInclusive) applyList(opts *client.ListOptions) {
+	opts.EndInclusive = true
+}
+
+func (endInclusive) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.EndInclusive = true
+}
+
+func (endInclusive) applyGet(*client.GetOptions) {
+	// No-op
 }
 
 // EndInclusive makes List and RangeScan include the end of the range: the
@@ -335,11 +574,31 @@ func ShowInternalKeys(show bool) ListOption {
 // support it. Until then, List and RangeScan fail with
 // [ErrEndInclusiveUnsupported], rather than leave the end out.
 func EndInclusive() ListOption {
-	return client.EndInclusive()
+	return endInclusive{}
 }
 
 // RangeScanOption represents an option for the [SyncClient.RangeScan] operation.
-type RangeScanOption = client.RangeScanOption
+type RangeScanOption interface {
+	applyRangeScan(opts *client.RangeScanOptions)
+}
+
+func newRangeScanOptions(opts []RangeScanOption) *client.RangeScanOptions {
+	rangeScanOpts := &client.RangeScanOptions{IncludeValue: true}
+	for _, opt := range opts {
+		opt.applyRangeScan(rangeScanOpts)
+	}
+	return rangeScanOpts
+}
 
 // GetSequenceUpdatesOption represents an option for the [SyncClient.GetSequenceUpdates] operation.
-type GetSequenceUpdatesOption = client.GetSequenceUpdatesOption
+type GetSequenceUpdatesOption interface {
+	applyGetSequenceUpdates(opts *client.GetSequenceUpdatesOptions)
+}
+
+func newGetSequenceUpdatesOptions(opts []GetSequenceUpdatesOption) *client.GetSequenceUpdatesOptions {
+	getSequenceUpdatesOptions := &client.GetSequenceUpdatesOptions{}
+	for _, opt := range opts {
+		opt.applyGetSequenceUpdates(getSequenceUpdatesOptions)
+	}
+	return getSequenceUpdatesOptions
+}

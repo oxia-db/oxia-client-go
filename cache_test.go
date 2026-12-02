@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package client
+package oxia
 
 import (
 	"context"
@@ -347,7 +347,7 @@ func TestCacheManagerStopsWhenNotificationsEnd(t *testing.T) {
 	require.NoError(t, err)
 
 	close(notifications.ch)
-	assertGoroutinesEnd(t, "newCacheManager")
+	assertGoroutinesEnd(t, ".newCacheManager")
 	assert.NoError(t, cm.Close())
 }
 
