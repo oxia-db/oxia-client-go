@@ -15,7 +15,9 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: "/"
+    directories:
+      - "/"
+      - "/tests"
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
