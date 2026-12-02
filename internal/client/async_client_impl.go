@@ -17,6 +17,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"unicode/utf8"
 
@@ -40,7 +41,7 @@ import (
 
 type clientImpl struct {
 	sync.Mutex
-	options           clientOptions
+	options           Options
 	shardManager      shard.Manager
 	writeBatchManager *batch.WriteManager
 	readBatchManager  *batch.Manager
@@ -53,25 +54,11 @@ type clientImpl struct {
 	cancel      context.CancelFunc
 }
 
-// NewAsyncClient creates a new Oxia client with the async interface
-//
-// ServiceAddress is the target host:port of any Oxia server to bootstrap the client. It is used for establishing the
-// shard assignments. Ideally this should be a load-balanced endpoint.
-//
-// A list of ClientOption arguments can be passed to configure the Oxia client.
-// Example:
-//
-//	client, err := oxia.NewAsyncClient("my-oxia-service:6648", oxia.WithBatchLinger(10*time.Milliseconds))
-func NewAsyncClient(serviceAddress string, opts ...ClientOption) (AsyncClient, error) {
-	var err error
-	options, err := newClientOptions(serviceAddress, opts...)
-	if err != nil {
-		return nil, err
-	}
-
+// NewAsyncClient creates a client with the options, which must be valid.
+func NewAsyncClient(options Options) (AsyncClient, error) {
 	var grpcDialOptions []grpc.DialOption
-	if options.resolver != nil {
-		grpcDialOptions = append(grpcDialOptions, grpc.WithResolvers(&grpcResolverBuilder{sr: options.resolver}))
+	if options.Resolver != nil {
+		grpcDialOptions = append(grpcDialOptions, grpc.WithResolvers(&grpcResolverBuilder{sr: options.Resolver}))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &clientImpl{
@@ -80,31 +67,32 @@ func NewAsyncClient(serviceAddress string, opts ...ClientOption) (AsyncClient, e
 		cancel:  cancel,
 	}
 
+	var err error
 	var shardManager shard.Manager
-	rpcProvider := rpc.NewProvider(ctx, options.namespace, options.tls, options.authentication, options.serviceAddress, func() shard.Manager {
+	rpcProvider := rpc.NewProvider(ctx, options.Namespace, options.TLS, options.Authentication, options.ServiceAddress, func() shard.Manager {
 		return shardManager
 	}, grpcDialOptions...)
 
 	batcherFactory := batch.NewBatcherFactory(
 		rpcProvider,
-		options.namespace,
-		options.batchLinger,
-		options.maxRequestsPerBatch,
-		metrics.NewMetrics(options.meterProvider),
-		options.requestTimeout)
+		options.Namespace,
+		options.BatchLinger,
+		options.MaxRequestsPerBatch,
+		metrics.NewMetrics(options.MeterProvider),
+		options.RequestTimeout)
 	batcherFactory.WriteRerouter = c.rerouteWrites
 	batcherFactory.ReadRerouter = c.rerouteReads
 	// The shard manager tells the write batchers when shards are replaced
 	c.writeBatchManager = batch.NewWriteManager(ctx, func(ctx context.Context, shard *int64) commonbatch.Batcher {
-		return batcherFactory.NewWriteBatcher(ctx, shard, options.maxBatchSize)
+		return batcherFactory.NewWriteBatcher(ctx, shard, options.MaxBatchSize)
 	}, c.forwardWrite)
 
-	if options.failureInjection.Contains(DizzyShardManager) {
-		shardManager, err = shard.NewDizzyManager(shard.NewStrategy(), rpcProvider, serviceAddress,
-			options.namespace, options.requestTimeout, c.writeBatchManager.ShardsReplaced)
+	if slices.Contains(options.FailureInjection, DizzyShardManager) {
+		shardManager, err = shard.NewDizzyManager(shard.NewStrategy(), rpcProvider, options.ServiceAddress,
+			options.Namespace, options.RequestTimeout, c.writeBatchManager.ShardsReplaced)
 	} else {
-		shardManager, err = shard.NewManager(shard.NewStrategy(), rpcProvider, serviceAddress,
-			options.namespace, options.requestTimeout, c.writeBatchManager.ShardsReplaced)
+		shardManager, err = shard.NewManager(shard.NewStrategy(), rpcProvider, options.ServiceAddress,
+			options.Namespace, options.RequestTimeout, c.writeBatchManager.ShardsReplaced)
 	}
 	if err != nil {
 		cancel()
@@ -278,7 +266,7 @@ func (c *clientImpl) Put(key string, value []byte, options ...PutOption) <-chan 
 		SecondaryIndexes:   toSecondaryIndexes(opts.secondaryIndexes),
 	}
 	if opts.ephemeral {
-		putCall.ClientIdentity = &c.options.identity
+		putCall.ClientIdentity = &c.options.Identity
 		c.sessions.executeWithSessionId(func() int64 {
 			return c.getShardForKey(key, opts)
 		}, func(shardId int64, sessionId int64, err error) {
@@ -541,7 +529,7 @@ func (c *clientImpl) listFromShard(ctx context.Context, minKeyInclusive string, 
 		EndInclusive:        opts.endInclusive,
 	}
 
-	retryCtx, cancel := context.WithTimeout(ctx, c.options.requestTimeout)
+	retryCtx, cancel := context.WithTimeout(ctx, c.options.RequestTimeout)
 	defer cancel()
 
 	// Once ctx is done, the caller may have stopped reading: drop the results
@@ -622,7 +610,7 @@ func (c *clientImpl) rangeScanFromShard(ctx context.Context, minKeyInclusive str
 		request.IncludeValues = new(false)
 	}
 
-	retryCtx, cancel := context.WithTimeout(ctx, c.options.requestTimeout)
+	retryCtx, cancel := context.WithTimeout(ctx, c.options.RequestTimeout)
 	defer cancel()
 
 	// As for a list, the responses say whether the leader included the end

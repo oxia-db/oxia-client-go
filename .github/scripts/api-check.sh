@@ -17,31 +17,45 @@
 # with $2 as the directory for temporary files.
 #
 # The root package aliases types of internal/client, which apidiff identifies by
-# their package: it doesn't see the changes of their fields and methods in the
-# root package. They are compared in internal/client, or with the root package
-# of a base that doesn't have internal/client yet.
+# their package. A change that only differs by that package is not a change, and
+# the changes of the fields and the methods of these types are looked for in
+# internal/client, or in the root package of a base that doesn't have it yet.
 
 set -euo pipefail
 base=$1 tmp=$2
-: > "$tmp/changes"
+client=github.com/oxia-db/oxia-client-go/internal/client
 
-compare() {
+changes() {
   (cd "$base" && apidiff -allow-internal -w "$tmp/base.api" "$1")
   apidiff -allow-internal -w "$tmp/head.api" "$2"
-  apidiff -allow-internal -incompatible "$tmp/base.api" "$tmp/head.api" | tee -a "$tmp/changes"
+  apidiff -allow-internal -incompatible "$tmp/base.api" "$tmp/head.api"
 }
 
-names() {
-  go doc -short . | grep -oE '(func|type|const|var) [A-Z][A-Za-z0-9]*' | sort
+# Drops the lines "X: changed from A to B" where A and B only differ by the
+# package, or by the type parameters of a generic type.
+moved() {
+  awk -v pkg="$client." '{
+    line = $0
+    if (match(line, /: changed from /)) {
+      split(substr(line, RSTART + RLENGTH), side, / to /)
+      for (i = 1; i <= 2; i++) {
+        while (p = index(side[i], pkg)) side[i] = substr(side[i], 1, p - 1) substr(side[i], p + length(pkg))
+        sub(/^([A-Z][A-Za-z]*)\[.*\]$/, "&", side[i])
+        gsub(/ any\]/, "]", side[i])
+      }
+      if (side[1] == side[2]) next
+    }
+    print
+  }'
 }
 
-compare ./auth ./auth
-compare ./proto ./proto
-if [ -d "$base/internal/client" ]; then
-  compare . .
-  compare ./internal/client ./internal/client
-else
-  compare . ./internal/client
-  comm -23 <(cd "$base" && names) <(names) | sed 's/$/: removed/' | tee -a "$tmp/changes"
-fi
+aliased=$(grep -hoE '^type [A-Za-z]+(\[[^]]*\])? = client\.[A-Za-z]+' ./*.go | sed -E 's/.*client\.//' | paste -sd'|' -)
+before=.
+if [ -d "$base/internal/client" ]; then before=./internal/client; fi
+{
+  changes ./auth ./auth
+  changes ./proto ./proto
+  changes . . | moved
+  changes "$before" ./internal/client | { grep -E "^- ($aliased)([.:\[]|$)" || true; }
+} | tee "$tmp/changes"
 test ! -s "$tmp/changes"

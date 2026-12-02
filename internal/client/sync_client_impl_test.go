@@ -270,7 +270,7 @@ func TestSyncClient_QueuedWriteIsNotSentAfterItsContextEnds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			leader := startLeaderServer(t)
 			leader.elect()
-			client, err := NewSyncClient(leader.address)
+			client, err := NewSyncClient(testOptions(leader.address))
 			require.NoError(t, err)
 			defer func() {
 				assert.NoError(t, client.Close())
@@ -303,7 +303,7 @@ func TestSyncClient_WriteIsNotSentAfterItsContextEndsWithoutLeader(t *testing.T)
 	for _, tt := range syncWrites {
 		t.Run(tt.name, func(t *testing.T) {
 			leader := startLeaderServer(t)
-			client, err := NewSyncClient(leader.address)
+			client, err := NewSyncClient(testOptions(leader.address))
 			require.NoError(t, err)
 			defer func() {
 				assert.NoError(t, client.Close())
@@ -378,9 +378,4 @@ func assertCancellable(t *testing.T, operationFunc func(context.Context) error) 
 	cancel()
 
 	assert.ErrorIs(t, <-errCh, context.Canceled)
-}
-
-func TestNewSyncClientInvalidOption(t *testing.T) {
-	_, err := NewSyncClient("localhost:6648", WithIdentity(""))
-	assert.ErrorIs(t, err, ErrInvalidOptionIdentity)
 }

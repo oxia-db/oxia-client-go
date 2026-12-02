@@ -135,17 +135,3 @@ type Failure = client.Failure
 const (
 	DizzyShardManager = client.DizzyShardManager
 )
-
-const (
-	DefaultBatchLinger = client.DefaultBatchLinger
-
-	DefaultMaxRequestsPerBatch = client.DefaultMaxRequestsPerBatch
-
-	DefaultMaxBatchSize = client.DefaultMaxBatchSize
-
-	DefaultRequestTimeout = client.DefaultRequestTimeout
-
-	DefaultSessionTimeout = client.DefaultSessionTimeout
-
-	DefaultNamespace = client.DefaultNamespace
-)

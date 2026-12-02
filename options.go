@@ -18,11 +18,188 @@ import (
 	"crypto/tls"
 	"time"
 
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+	"go.uber.org/multierr"
 
 	"github.com/oxia-db/oxia-client-go/auth"
 	"github.com/oxia-db/oxia-client-go/internal/client"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 )
+
+const (
+	DefaultBatchLinger         = 5 * time.Millisecond
+	DefaultMaxRequestsPerBatch = 1000
+	DefaultMaxBatchSize        = 128 * 1024
+	DefaultRequestTimeout      = 30 * time.Second
+	DefaultSessionTimeout      = 15 * time.Second
+	DefaultNamespace           = constant.DefaultNamespace
+)
+
+func defaultIdentity() string {
+	return uuid.NewString()
+}
+
+// ClientOption is an interface for applying Oxia client options.
+type ClientOption interface {
+	// apply is used to set a ClientOption value of the options.
+	apply(options client.Options) (client.Options, error)
+}
+
+func newClientOptions(serviceAddress string, opts ...ClientOption) (client.Options, error) {
+	options := client.Options{
+		ServiceAddress:      serviceAddress,
+		Namespace:           constant.DefaultNamespace,
+		BatchLinger:         DefaultBatchLinger,
+		MaxRequestsPerBatch: DefaultMaxRequestsPerBatch,
+		MaxBatchSize:        DefaultMaxBatchSize,
+		RequestTimeout:      DefaultRequestTimeout,
+		MeterProvider:       noop.NewMeterProvider(),
+		SessionTimeout:      DefaultSessionTimeout,
+		Identity:            defaultIdentity(),
+	}
+	var errs error
+	var err error
+	for _, o := range opts {
+		options, err = o.apply(options)
+		if err != nil {
+			errs = multierr.Append(errs, err)
+		}
+	}
+	// ======== computed options =========
+	defaultTicker := options.SessionTimeout / 10
+	if defaultTicker > options.SessionKeepAliveTicker {
+		options.SessionKeepAliveTicker = defaultTicker
+	}
+	return options, errs
+}
+
+type clientOptionFunc func(client.Options) (client.Options, error)
+
+func (f clientOptionFunc) apply(c client.Options) (client.Options, error) {
+	return f(c)
+}
+
+// WithNamespace set the Oxia namespace to be used for this client.
+// If not set, the client will be using the `default` namespace.
+func WithNamespace(namespace string) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if namespace == "" {
+			return options, ErrInvalidOptionNamespace
+		}
+		options.Namespace = namespace
+		return options, nil
+	})
+}
+
+// WithBatchLinger defines how long the batcher will wait before sending a batched request. The value must be greater
+// than or equal to zero. A value of zero will disable linger, effectively disabling batching.
+func WithBatchLinger(batchLinger time.Duration) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if batchLinger < 0 {
+			return options, ErrInvalidOptionBatchLinger
+		}
+		options.BatchLinger = batchLinger
+		return options, nil
+	})
+}
+
+// WithMaxRequestsPerBatch defines how many individual requests a batch can contain before the batched request is sent.
+// The value must be greater than zero. A value of one will effectively disable batching.
+func WithMaxRequestsPerBatch(maxRequestsPerBatch int) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if maxRequestsPerBatch <= 0 {
+			return options, ErrInvalidOptionMaxRequestsPerBatch
+		}
+		options.MaxRequestsPerBatch = maxRequestsPerBatch
+		return options, nil
+	})
+}
+
+func WithRequestTimeout(requestTimeout time.Duration) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if requestTimeout <= 0 {
+			return options, ErrInvalidOptionRequestTimeout
+		}
+		options.RequestTimeout = requestTimeout
+		return options, nil
+	})
+}
+
+func WithMeterProvider(meterProvider metric.MeterProvider) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if meterProvider == nil {
+			options.MeterProvider = noop.NewMeterProvider()
+		} else {
+			options.MeterProvider = meterProvider
+		}
+		return options, nil
+	})
+}
+
+// WithGlobalMeterProvider instructs the Oxia client to use the global OpenTelemetry MeterProvider.
+func WithGlobalMeterProvider() ClientOption {
+	return WithMeterProvider(otel.GetMeterProvider())
+}
+
+// WithSessionTimeout specifies the session timeout to.
+func WithSessionTimeout(sessionTimeout time.Duration) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if sessionTimeout <= 0 {
+			return options, ErrInvalidOptionSessionTimeout
+		}
+		options.SessionTimeout = sessionTimeout
+		return options, nil
+	})
+}
+
+func WithIdentity(identity string) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if identity == "" {
+			return options, ErrInvalidOptionIdentity
+		}
+		options.Identity = identity
+		return options, nil
+	})
+}
+
+func WithTLS(tlsConf *tls.Config) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if tlsConf == nil {
+			return options, ErrInvalidOptionTLS
+		}
+		options.TLS = tlsConf
+		return options, nil
+	})
+}
+
+func WithAuthentication(authentication auth.Authentication) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if authentication == nil {
+			return options, ErrInvalidOptionAuthentication
+		}
+		options.Authentication = authentication
+		return options, nil
+	})
+}
+
+func WithFailureInjection(failures []Failure) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		options.FailureInjection = failures
+		return options, nil
+	})
+}
+
+// WithSessionKeepAliveTicker is an internal API used to control the duration
+// of the session keep-alive ticker. This is for experimental use only.
+func WithSessionKeepAliveTicker(ticker time.Duration) ClientOption {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		options.SessionKeepAliveTicker = ticker
+		return options, nil
+	})
+}
 
 // BaseOption is an option that applies to all the client operations.
 type BaseOption = client.BaseOption
@@ -33,67 +210,6 @@ type BaseOption = client.BaseOption
 // same Oxia shard.
 func PartitionKey(partitionKey string) BaseOption {
 	return client.PartitionKey(partitionKey)
-}
-
-// ClientOption is an interface for applying Oxia client options.
-type ClientOption = client.ClientOption
-
-// WithNamespace set the Oxia namespace to be used for this client.
-// If not set, the client will be using the `default` namespace.
-func WithNamespace(namespace string) ClientOption {
-	return client.WithNamespace(namespace)
-}
-
-// WithBatchLinger defines how long the batcher will wait before sending a batched request. The value must be greater
-// than or equal to zero. A value of zero will disable linger, effectively disabling batching.
-func WithBatchLinger(batchLinger time.Duration) ClientOption {
-	return client.WithBatchLinger(batchLinger)
-}
-
-// WithMaxRequestsPerBatch defines how many individual requests a batch can contain before the batched request is sent.
-// The value must be greater than zero. A value of one will effectively disable batching.
-func WithMaxRequestsPerBatch(maxRequestsPerBatch int) ClientOption {
-	return client.WithMaxRequestsPerBatch(maxRequestsPerBatch)
-}
-
-func WithRequestTimeout(requestTimeout time.Duration) ClientOption {
-	return client.WithRequestTimeout(requestTimeout)
-}
-
-func WithMeterProvider(meterProvider metric.MeterProvider) ClientOption {
-	return client.WithMeterProvider(meterProvider)
-}
-
-// WithGlobalMeterProvider instructs the Oxia client to use the global OpenTelemetry MeterProvider.
-func WithGlobalMeterProvider() ClientOption {
-	return client.WithGlobalMeterProvider()
-}
-
-// WithSessionTimeout specifies the session timeout to.
-func WithSessionTimeout(sessionTimeout time.Duration) ClientOption {
-	return client.WithSessionTimeout(sessionTimeout)
-}
-
-func WithIdentity(identity string) ClientOption {
-	return client.WithIdentity(identity)
-}
-
-func WithTLS(tlsConf *tls.Config) ClientOption {
-	return client.WithTLS(tlsConf)
-}
-
-func WithAuthentication(authentication auth.Authentication) ClientOption {
-	return client.WithAuthentication(authentication)
-}
-
-func WithFailureInjection(failures []Failure) ClientOption {
-	return client.WithFailureInjection(failures)
-}
-
-// WithSessionKeepAliveTicker is an internal API used to control the duration
-// of the session keep-alive ticker. This is for experimental use only.
-func WithSessionKeepAliveTicker(ticker time.Duration) ClientOption {
-	return client.WithSessionKeepAliveTicker(ticker)
 }
 
 // GetOption represents an option for the [SyncClient.Get] operation.

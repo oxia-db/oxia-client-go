@@ -30,19 +30,9 @@ type syncClientImpl struct {
 	cacheManager *cacheManager
 }
 
-// NewSyncClient creates a new Oxia client with the sync interface
-//
-// ServiceAddress is the target host:port of any Oxia server to bootstrap the client. It is used for establishing the
-// shard assignments. Ideally this should be a load-balanced endpoint.
-//
-// A list of ClientOption arguments can be passed to configure the Oxia client.
-// Example:
-//
-//	client, err := oxia.NewSyncClient("my-oxia-service:6648", oxia.WithRequestTimeout(30*time.Second))
-func NewSyncClient(serviceAddress string, opts ...ClientOption) (SyncClient, error) {
-	options := append([]ClientOption{WithBatchLinger(0)}, opts...)
-
-	asyncClient, err := NewAsyncClient(serviceAddress, options...)
+// NewSyncClient creates a client with the options, which must be valid.
+func NewSyncClient(options Options) (SyncClient, error) {
+	asyncClient, err := NewAsyncClient(options)
 	if err != nil {
 		return nil, err
 	}

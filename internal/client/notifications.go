@@ -57,7 +57,7 @@ type notifications struct {
 	cancelMultiplexChanClosed context.CancelFunc
 }
 
-func newNotifications(ctx context.Context, options clientOptions, rpcProvider rpc.Provider, shardManager shard.Manager) (*notifications, error) {
+func newNotifications(ctx context.Context, options Options, rpcProvider rpc.Provider, shardManager shard.Manager) (*notifications, error) {
 	nm := &notifications{
 		multiplexCh:  make(chan *Notification, 100),
 		shardManager: shardManager,
@@ -94,7 +94,7 @@ func newNotifications(ctx context.Context, options clientOptions, rpcProvider rp
 	)
 
 	// Wait for the notifications on all the shards to be initialized
-	timeoutCtx, cancel := context.WithTimeout(nm.ctx, options.requestTimeout)
+	timeoutCtx, cancel := context.WithTimeout(nm.ctx, options.RequestTimeout)
 	defer cancel()
 
 	if err := nm.initWaitGroup.Wait(timeoutCtx); err != nil {

@@ -14,7 +14,11 @@
 
 package oxia
 
-import "github.com/oxia-db/oxia-client-go/internal/client"
+import (
+	"errors"
+
+	"github.com/oxia-db/oxia-client-go/internal/client"
+)
 
 // ServiceResolver resolves a service name to a set of network addresses.
 //
@@ -44,5 +48,14 @@ type AddressUpdater = client.AddressUpdater
 // WithDialResolver configures the client to use a custom ServiceResolver
 // for discovering server addresses.
 func WithDialResolver(sr ServiceResolver) ClientOption {
-	return client.WithDialResolver(sr)
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		if sr == nil {
+			return options, errors.New("ServiceResolver must not be nil")
+		}
+		if sr.Scheme() == "" {
+			return options, errors.New("ServiceResolver.Scheme() must not be empty")
+		}
+		options.Resolver = sr
+		return options, nil
+	})
 }

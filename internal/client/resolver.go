@@ -15,8 +15,6 @@
 package client
 
 import (
-	"errors"
-
 	"google.golang.org/grpc/resolver"
 )
 
@@ -44,21 +42,6 @@ type ServiceResolver interface {
 // reresolving will not change the result, e.g. because it is
 // a watch-based resolver, returned errors can be ignored.
 type AddressUpdater func(addresses []string) error
-
-// WithDialResolver configures the client to use a custom ServiceResolver
-// for discovering server addresses.
-func WithDialResolver(sr ServiceResolver) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
-		if sr == nil {
-			return options, errors.New("ServiceResolver must not be nil")
-		}
-		if sr.Scheme() == "" {
-			return options, errors.New("ServiceResolver.Scheme() must not be empty")
-		}
-		options.resolver = sr
-		return options, nil
-	})
-}
 
 // grpcResolverBuilder adapts a ServiceResolver to the gRPC
 // resolver.Builder interface.

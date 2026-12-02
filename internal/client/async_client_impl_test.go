@@ -25,10 +25,11 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
 
 	"github.com/oxia-db/oxia-client-go/internal/batch"
@@ -386,7 +387,7 @@ func TestCloseClosesShardManager(t *testing.T) {
 		shardManager:      shardManager,
 		writeBatchManager: batch.NewWriteManager(ctx, nil, nil),
 		readBatchManager:  batch.NewManager(ctx, nil),
-		sessions:          newSessions(ctx, shardManager, rpcProvider, clientOptions{}),
+		sessions:          newSessions(ctx, shardManager, rpcProvider, Options{}),
 		rpcProvider:       rpcProvider,
 		ctx:               ctx,
 		cancel:            cancel,
@@ -470,12 +471,6 @@ func TestWriteKeysMustBeValidUTF8(t *testing.T) {
 	assert.Len(t, batchers[1].calls, 1)
 }
 
-func TestNewAsyncClientFailsOnInvalidOptions(t *testing.T) {
-	client, err := NewAsyncClient("localhost:0", WithRequestTimeout(0))
-	assert.ErrorIs(t, err, ErrInvalidOptionRequestTimeout)
-	assert.Nil(t, client)
-}
-
 // A write routed with the shard map from before a split, to a shard that never
 // had a write, goes to the shard that took over its key.
 func TestAsyncClientPutForwardedFromRemovedShard(t *testing.T) {
@@ -521,7 +516,7 @@ func TestAsyncClientEphemeralPutFailsWithoutSession(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
 	client.sessions = newSessions(expired, shardManager, &sessionsTestRpcProvider{},
-		clientOptions{requestTimeout: time.Second})
+		Options{RequestTimeout: time.Second})
 
 	result := <-client.Put("a", []byte("v"), Ephemeral())
 	assert.ErrorIs(t, result.Err, context.DeadlineExceeded)
@@ -580,7 +575,7 @@ func TestAsyncClientGetNotificationsFails(t *testing.T) {
 	provider.failures.Store(1)
 	client := &clientImpl{
 		ctx:          t.Context(),
-		options:      clientOptions{requestTimeout: 10 * time.Second},
+		options:      Options{RequestTimeout: 10 * time.Second},
 		shardManager: &notificationsTestShardManager{shards: []int64{0}},
 		rpcProvider:  provider,
 	}
@@ -781,7 +776,7 @@ func (e *staticExecutor) end(ctx context.Context, shardId int64) error {
 
 func newScanTestClient(executor *staticExecutor, shards ...int64) *clientImpl {
 	return &clientImpl{
-		options:      clientOptions{requestTimeout: time.Minute},
+		options:      Options{RequestTimeout: time.Minute},
 		shardManager: &staticShardManager{shards: shards},
 		executor:     executor,
 	}
@@ -836,7 +831,7 @@ func endInclusiveTests() []endInclusiveTest {
 }
 
 func TestNewAsyncClientServerUnavailable(t *testing.T) {
-	_, err := NewAsyncClient("localhost:1", WithRequestTimeout(time.Second))
+	_, err := NewAsyncClient(Options{ServiceAddress: "localhost:1", RequestTimeout: time.Second, MeterProvider: noop.NewMeterProvider()})
 	assert.Error(t, err)
 }
 
@@ -1009,10 +1004,10 @@ func (e *splitExecutor) appliedWrites() []string {
 func newRerouteTestClient(shardManager *splittableShardManager, executor rpc.Executor) *clientImpl {
 	c := &clientImpl{shardManager: shardManager}
 	batcherFactory := batch.NewBatcherFactory(executor, constant.DefaultNamespace, time.Millisecond,
-		DefaultMaxRequestsPerBatch, metrics.NewMetrics(noop.NewMeterProvider()), DefaultRequestTimeout)
+		1000, metrics.NewMetrics(noop.NewMeterProvider()), 30*time.Second)
 	batcherFactory.WriteRerouter = c.rerouteWrites
 	c.writeBatchManager = batch.NewWriteManager(context.Background(), func(ctx context.Context, shard *int64) commonbatch.Batcher {
-		return batcherFactory.NewWriteBatcher(ctx, shard, DefaultMaxBatchSize)
+		return batcherFactory.NewWriteBatcher(ctx, shard, 128*1024)
 	}, c.forwardWrite)
 	shardManager.onShardsReplaced = c.writeBatchManager.ShardsReplaced
 	return c
@@ -1099,9 +1094,8 @@ func TestRerouteKeepsEphemeralWriteOrderAcrossSplit(t *testing.T) {
 	go func() { _ = grpcServer.Serve(listener) }()
 	defer grpcServer.Stop()
 
-	options, err := newClientOptions(listener.Addr().String())
-	require.NoError(t, err)
-	shardManager := newSplittableShardManager(options.serviceAddress)
+	options := testOptions(listener.Addr().String())
+	shardManager := newSplittableShardManager(options.ServiceAddress)
 	executor := &splitExecutor{
 		shardManager: shardManager,
 		frozenShard:  0,
@@ -1110,7 +1104,7 @@ func TestRerouteKeepsEphemeralWriteOrderAcrossSplit(t *testing.T) {
 	}
 	client := newRerouteTestClient(shardManager, executor)
 	defer func() { assert.NoError(t, client.writeBatchManager.Close()) }()
-	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+	rpcProvider := rpc.NewProvider(t.Context(), options.Namespace, nil, nil, options.ServiceAddress,
 		func() shard.Manager { return shardManager })
 	defer func() { assert.NoError(t, rpcProvider.Close()) }()
 	client.options = options
@@ -1141,4 +1135,19 @@ func TestRerouteKeepsEphemeralWriteOrderAcrossSplit(t *testing.T) {
 	require.NoError(t, (<-put2).Err)
 
 	assert.Equal(t, []string{"k=v1", "k=v2"}, executor.appliedWrites())
+}
+
+// testOptions are the default options of the root package.
+func testOptions(serviceAddress string) Options {
+	return Options{
+		ServiceAddress:         serviceAddress,
+		Namespace:              constant.DefaultNamespace,
+		MaxRequestsPerBatch:    1000,
+		MaxBatchSize:           128 * 1024,
+		RequestTimeout:         30 * time.Second,
+		MeterProvider:          noop.NewMeterProvider(),
+		SessionTimeout:         15 * time.Second,
+		Identity:               "test",
+		SessionKeepAliveTicker: 1500 * time.Millisecond,
+	}
 }

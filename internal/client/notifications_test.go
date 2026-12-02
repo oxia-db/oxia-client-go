@@ -177,7 +177,7 @@ func TestNotificationsInitRetriesOnRetryableError(t *testing.T) {
 	provider.failures.Store(1)
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 
-	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
 		provider, shardManager)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, provider.attempts.Load())
@@ -189,7 +189,7 @@ func TestNotificationsInitFailsOnNonRetryableError(t *testing.T) {
 	provider.failures.Store(1)
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 
-	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
 		provider, shardManager)
 	require.Error(t, err)
 	assert.Nil(t, nm)
@@ -409,7 +409,7 @@ func TestNotificationsFollowSplit(t *testing.T) {
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 	server := newNotificationsTestServer()
 	server.confirmAt(0, 10)
-	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
 		server, shardManager)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, nm.Close()) }()
@@ -464,7 +464,7 @@ func TestNotificationsFollowSplitBeforeInitialized(t *testing.T) {
 	}
 	created := make(chan result, 1)
 	go func() {
-		nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 30 * time.Second},
+		nm, err := newNotifications(context.Background(), Options{RequestTimeout: 30 * time.Second},
 			server, shardManager)
 		created <- result{nm, err}
 	}()
@@ -508,7 +508,7 @@ func TestNotificationsMissed(t *testing.T) {
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 	server := newNotificationsTestServer()
 	server.confirmAt(0, 10)
-	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
 		server, shardManager)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, nm.Close()) }()
@@ -552,7 +552,7 @@ func TestNotificationsResumedWithoutConfirmation(t *testing.T) {
 	server := newNotificationsTestServer()
 	server.onlyNewConfirmed = true
 	server.confirmAt(0, 10)
-	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
 		server, shardManager)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, nm.Close()) }()

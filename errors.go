@@ -14,7 +14,11 @@
 
 package oxia
 
-import "github.com/oxia-db/oxia-client-go/internal/client"
+import (
+	"github.com/pkg/errors"
+
+	"github.com/oxia-db/oxia-client-go/internal/client"
+)
 
 var (
 	ErrUnauthorized = client.ErrUnauthorized
@@ -78,22 +82,15 @@ var (
 	ErrShuttingDown = client.ErrShuttingDown
 )
 
+// Errors of the options of a client that are not valid.
 var (
-	ErrInvalidOptionBatchLinger = client.ErrInvalidOptionBatchLinger
-
-	ErrInvalidOptionMaxRequestsPerBatch = client.ErrInvalidOptionMaxRequestsPerBatch
-
-	ErrInvalidOptionMaxBatchSize = client.ErrInvalidOptionMaxBatchSize
-
-	ErrInvalidOptionRequestTimeout = client.ErrInvalidOptionRequestTimeout
-
-	ErrInvalidOptionSessionTimeout = client.ErrInvalidOptionSessionTimeout
-
-	ErrInvalidOptionIdentity = client.ErrInvalidOptionIdentity
-
-	ErrInvalidOptionNamespace = client.ErrInvalidOptionNamespace
-
-	ErrInvalidOptionTLS = client.ErrInvalidOptionTLS
-
-	ErrInvalidOptionAuthentication = client.ErrInvalidOptionAuthentication
+	ErrInvalidOptionBatchLinger         = errors.New("BatchLinger must be greater than or equal to zero")
+	ErrInvalidOptionMaxRequestsPerBatch = errors.New("MaxRequestsPerBatch must be greater than zero")
+	ErrInvalidOptionMaxBatchSize        = errors.New("MaxBatchSize must be greater than zero")
+	ErrInvalidOptionRequestTimeout      = errors.New("RequestTimeout must be greater than zero")
+	ErrInvalidOptionSessionTimeout      = errors.New("SessionTimeout must be greater than zero")
+	ErrInvalidOptionIdentity            = errors.New("Identity must be non-empty")
+	ErrInvalidOptionNamespace           = errors.New("Namespace cannot be empty")
+	ErrInvalidOptionTLS                 = errors.New("Tls cannot be empty")
+	ErrInvalidOptionAuthentication      = errors.New("Authentication cannot be empty")
 )
