@@ -116,6 +116,29 @@ func TestStatusErrors(t *testing.T) {
 }
 
 // The server doesn't tell that it includes the end of the range.
+// A get on all the shards fails if one of them fails.
+func TestMultiShardGetFailsWithTheStatusOfAShard(t *testing.T) {
+	leader := startLeaderServer(t)
+	leader.shards = 3
+	leader.statuses = map[string]proto.Status{
+		"missing": proto.Status_KEY_NOT_FOUND,
+		"invalid": proto.Status_INVALID_ARGUMENT,
+		"unknown": 100,
+	}
+	leader.elect()
+	client := newClient(t, leader)
+
+	for key, expected := range map[string]error{
+		"missing": oxia.ErrKeyNotFound,
+		"invalid": oxia.ErrInvalidOptions,
+		"unknown": oxia.ErrUnknownStatus,
+	} {
+		for _, option := range []oxia.GetOption{oxia.ComparisonFloor(), oxia.UseIndex("index")} {
+			assert.ErrorIs(t, (<-client.Get(key, option)).Err, expected)
+		}
+	}
+}
+
 func TestEndInclusiveUnsupportedError(t *testing.T) {
 	leader := startLeaderServer(t)
 	leader.keys = map[int64][]string{0: {"a"}}
