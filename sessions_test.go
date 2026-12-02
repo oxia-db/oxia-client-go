@@ -32,9 +32,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/common/hash"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -118,8 +119,8 @@ func TestSessions_KeepAliveRetryDelayDoesNotGrow(t *testing.T) {
 	options, err := newClientOptions(listener.Addr().String())
 	require.NoError(t, err)
 	shardManager := &staticShardManager{leader: options.serviceAddress}
-	rpcProvider := internal.NewRpcProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
-		func() internal.ShardManager { return shardManager })
+	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, rpcProvider.Close())
 	}()
@@ -235,12 +236,12 @@ func testSessionsFollowSplit(t *testing.T, test followSplitTest) {
 	options, err := newClientOptions(listener.Addr().String())
 	require.NoError(t, err)
 	splittable := newSplittableShardManager(options.serviceAddress)
-	var shardManager internal.ShardManager = splittable
+	var shardManager shard.Manager = splittable
 	if test.lookupFirst {
 		shardManager = unnotifiedShardManager{splittable}
 	}
-	rpcProvider := internal.NewRpcProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
-		func() internal.ShardManager { return shardManager })
+	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, rpcProvider.Close())
 	}()
@@ -265,9 +266,9 @@ func testSessionsFollowSplit(t *testing.T, test followSplitTest) {
 
 	missing := map[shardSession]bool{}
 	var inherited []shardSession
-	for _, shard := range test.shards {
-		missing[shardSession{shard, sessionId}] = true
-		inherited = append(inherited, shardSession{shard, sessionId})
+	for _, shardId := range test.shards {
+		missing[shardSession{shardId, sessionId}] = true
+		inherited = append(inherited, shardSession{shardId, sessionId})
 	}
 	timeout := time.After(10 * time.Second)
 	for len(missing) > 0 {
@@ -279,8 +280,8 @@ func testSessionsFollowSplit(t *testing.T, test followSplitTest) {
 				"missing heartbeats: %v", missing)
 		}
 	}
-	for _, shard := range test.shards {
-		assert.Equal(t, sessionId, sessionOn(shard))
+	for _, shardId := range test.shards {
+		assert.Equal(t, sessionId, sessionOn(shardId))
 	}
 
 	require.NoError(t, s.Close())
@@ -332,8 +333,8 @@ func TestSessions_ShardSplitDuringCreation(t *testing.T) {
 	options, err := newClientOptions(listener.Addr().String())
 	require.NoError(t, err)
 	shardManager := newSplittableShardManager(options.serviceAddress)
-	rpcProvider := internal.NewRpcProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
-		func() internal.ShardManager { return shardManager })
+	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, rpcProvider.Close())
 	}()
@@ -481,7 +482,7 @@ func TestClientSessionClose(t *testing.T) {
 // sessionsTestRpcProvider fails the creation of the sessions with createErr,
 // and their closing with closeErr. It records the requests to close them.
 type sessionsTestRpcProvider struct {
-	internal.RpcProvider
+	rpc.Provider
 	createErr     error
 	closeErr      error
 	closeTargets  []string

@@ -29,11 +29,12 @@ import (
 	"github.com/oxia-db/oxia-client-go/internal/common/process"
 	time2 "github.com/oxia-db/oxia-client-go/internal/common/time"
 
-	"github.com/oxia-db/oxia-client-go/internal"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
-func newSessions(ctx context.Context, shardManager internal.ShardManager, rpcProvider internal.RpcProvider, options clientOptions) *sessions {
+func newSessions(ctx context.Context, shardManager shard.Manager, rpcProvider rpc.Provider, options clientOptions) *sessions {
 	s := &sessions{
 		clientIdentity:  options.identity,
 		ctx:             ctx,
@@ -66,8 +67,8 @@ type sessions struct {
 	// when they are closed
 	sessionsCtx     context.Context
 	cancelSessions  context.CancelFunc
-	shardManager    internal.ShardManager
-	rpcProvider     internal.RpcProvider
+	shardManager    shard.Manager
+	rpcProvider     rpc.Provider
 	sessionsByShard map[int64]*clientSession
 	log             *slog.Logger
 	clientOpts      clientOptions
@@ -166,7 +167,7 @@ func (s *sessions) followSplits() {
 
 // currentSuccessors returns the shards of the shard map that replaced a shard
 // removed from it: the shards that replaced it may have been split in turn.
-func currentSuccessors(shardManager internal.ShardManager, shardId int64) []int64 {
+func currentSuccessors(shardManager shard.Manager, shardId int64) []int64 {
 	var current []int64
 	for _, successor := range shardManager.GetSuccessors(shardId) {
 		if shardManager.Exists(successor) {
@@ -273,7 +274,7 @@ func (cs *clientSession) createSessionWithRetries() {
 	backOff := time2.NewBackOff(cs.ctx)
 	// A change of the shard map ends the wait for the next attempt: it can be
 	// the split of the shard, which ends the creation
-	timer := &internal.ShardMapTimer{}
+	timer := &rpc.ShardMapTimer{}
 	err := backoff.RetryNotifyWithTimer(func() error {
 		timer.Changed = cs.sessions.shardManager.Changed()
 		return cs.createSession()

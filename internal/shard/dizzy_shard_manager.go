@@ -12,29 +12,29 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package shard
 
 import (
 	"time"
 )
 
-var _ ShardManager = &DizzyShardManager{}
+var _ Manager = &DizzyManager{}
 
-type DizzyShardManager struct {
-	ShardManager
+type DizzyManager struct {
+	Manager
 	lookupAddress string
 }
 
-func (d *DizzyShardManager) Leader(int64) string {
+func (d *DizzyManager) Leader(int64) string {
 	return d.lookupAddress
 }
 
-func NewDizzyShardManager(shardStrategy ShardStrategy, rpcProvider RpcProvider, serviceAddress string,
-	namespace string, requestTimeout time.Duration, onShardsReplaced ShardsReplacedListener) (ShardManager, error) {
-	manager, err := NewShardManager(shardStrategy, rpcProvider, serviceAddress, namespace, requestTimeout,
+func NewDizzyManager(shardStrategy Strategy, rpcProvider AssignmentsProvider, serviceAddress string,
+	namespace string, requestTimeout time.Duration, onShardsReplaced ShardsReplacedListener) (Manager, error) {
+	manager, err := NewManager(shardStrategy, rpcProvider, serviceAddress, namespace, requestTimeout,
 		onShardsReplaced)
 	if err != nil {
 		return nil, err
 	}
-	return &DizzyShardManager{manager, serviceAddress}, nil
+	return &DizzyManager{manager, serviceAddress}, nil
 }

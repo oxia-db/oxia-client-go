@@ -26,14 +26,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc"
 
-	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	time2 "github.com/oxia-db/oxia-client-go/internal/common/time"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 type sequenceUpdatesTestShardManager struct {
-	internal.ShardManager
+	shard.Manager
 }
 
 func (*sequenceUpdatesTestShardManager) Get(string) int64 { return 0 }
@@ -61,7 +62,7 @@ func (s *sequenceUpdatesTestStream) Recv() (*proto.GetSequenceUpdatesResponse, e
 
 // Returns the stream, or fails the requests with err, if set.
 type sequenceUpdatesTestRpcProvider struct {
-	internal.RpcProvider
+	rpc.Provider
 	stream   *sequenceUpdatesTestStream
 	err      error
 	requests atomic.Int64

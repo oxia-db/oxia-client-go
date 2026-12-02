@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package shard
 
 import (
 	"context"
@@ -34,7 +34,12 @@ import (
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
-type ShardManager interface {
+// AssignmentsProvider gets the shard assignments from a server.
+type AssignmentsProvider interface {
+	GetShardAssignments(context.Context, string, *proto.ShardAssignmentsRequest) (proto.OxiaClient_GetShardAssignmentsClient, error)
+}
+
+type Manager interface {
 	io.Closer
 	Get(key string) int64
 	GetAll() []int64
@@ -61,15 +66,15 @@ type ShardManager interface {
 // ShardsReplacedListener is invoked with the shards removed from the shard map
 // and the shards that replaced each of them, while the shard map is locked:
 // before any operation can be routed with the new shard map. It must not call
-// the ShardManager.
+// the Manager.
 type ShardsReplacedListener func(replaced map[int64][]int64)
 
 type shardManagerImpl struct {
 	sync.RWMutex
 	updatedWg concurrent.WaitGroup
 
-	shardStrategy    ShardStrategy
-	rpcProvider      RpcProvider
+	shardStrategy    Strategy
+	rpcProvider      AssignmentsProvider
 	namespace        string
 	assignments      *shardsAssignmentContainer
 	keySorting       proto.KeySorting
@@ -82,8 +87,8 @@ type shardManagerImpl struct {
 	requestTimeout   time.Duration
 }
 
-func NewShardManager(shardStrategy ShardStrategy, rpcProvider RpcProvider, serviceAddress string, namespace string,
-	requestTimeout time.Duration, onShardsReplaced ShardsReplacedListener) (ShardManager, error) {
+func NewManager(shardStrategy Strategy, rpcProvider AssignmentsProvider, serviceAddress string, namespace string,
+	requestTimeout time.Duration, onShardsReplaced ShardsReplacedListener) (Manager, error) {
 	logger := slog.With(
 		slog.String("component", "shardManager"),
 	)
@@ -220,7 +225,7 @@ func (s *shardManagerImpl) receiveWithRecovery() {
 				return nil
 			}
 
-			// These errors fail NewShardManager right away. Once the initial
+			// These errors fail NewManager right away. Once the initial
 			// assignments are received, there is no caller to report them to,
 			// and they are retried like the others: they can be transient, e.g.
 			// until the authentication token is renewed.

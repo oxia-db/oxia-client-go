@@ -27,7 +27,8 @@ import (
 	"github.com/oxia-db/oxia-client-go/internal/common/process"
 	time2 "github.com/oxia-db/oxia-client-go/internal/common/time"
 
-	"github.com/oxia-db/oxia-client-go/internal"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -41,8 +42,8 @@ type updates struct {
 	prefixKey    string
 	partitionKey string
 	ch           chan string
-	shardManager internal.ShardManager
-	rpcProvider  internal.RpcProvider
+	shardManager shard.Manager
+	rpcProvider  rpc.Provider
 
 	ctx     context.Context
 	backoff backoff.BackOff
@@ -52,7 +53,7 @@ type updates struct {
 // NewUpdates subscribes to the updates of the sequence keys with a prefix. The
 // channel is closed once ctx or clientCtx is done.
 func NewUpdates(ctx context.Context, clientCtx context.Context, prefixKey string, partitionKey string,
-	rpcProvider internal.RpcProvider, shardManager internal.ShardManager) <-chan string {
+	rpcProvider rpc.Provider, shardManager shard.Manager) <-chan string {
 	// The subscription ends when either the caller's context is done or the
 	// client is closed
 	ctx, cancel := context.WithCancel(ctx)
@@ -107,11 +108,11 @@ func (su *updates) getSequenceUpdatesWithRetries() { //nolint:revive
 }
 
 func (su *updates) getSequenceUpdates() error {
-	shard := su.shardManager.Get(su.partitionKey)
-	leader := su.shardManager.Leader(shard)
+	shardId := su.shardManager.Get(su.partitionKey)
+	leader := su.shardManager.Leader(shardId)
 
 	stream, err := su.rpcProvider.GetSequenceUpdates(su.ctx, leader, &proto.GetSequenceUpdatesRequest{
-		Shard: shard,
+		Shard: shardId,
 		Key:   su.prefixKey,
 	})
 	if err != nil {

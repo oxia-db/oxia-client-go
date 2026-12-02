@@ -24,7 +24,6 @@ import (
 	"go.uber.org/multierr"
 	"google.golang.org/grpc"
 
-	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/batch"
 	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
 	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
@@ -33,21 +32,23 @@ import (
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
 	"github.com/oxia-db/oxia-client-go/internal/rangescan"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
 	"github.com/oxia-db/oxia-client-go/internal/sequence"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 type clientImpl struct {
 	sync.Mutex
 	options           clientOptions
-	shardManager      internal.ShardManager
+	shardManager      shard.Manager
 	writeBatchManager *batch.WriteManager
 	readBatchManager  *batch.Manager
-	executor          internal.Executor
+	executor          rpc.Executor
 	sessions          *sessions
 	notifications     []*notifications
 
-	rpcProvider internal.RpcProvider
+	rpcProvider rpc.Provider
 	ctx         context.Context
 	cancel      context.CancelFunc
 }
@@ -79,8 +80,8 @@ func NewAsyncClient(serviceAddress string, opts ...ClientOption) (AsyncClient, e
 		cancel:  cancel,
 	}
 
-	var shardManager internal.ShardManager
-	rpcProvider := internal.NewRpcProvider(ctx, options.namespace, options.tls, options.authentication, options.serviceAddress, func() internal.ShardManager {
+	var shardManager shard.Manager
+	rpcProvider := rpc.NewProvider(ctx, options.namespace, options.tls, options.authentication, options.serviceAddress, func() shard.Manager {
 		return shardManager
 	}, grpcDialOptions...)
 
@@ -99,10 +100,10 @@ func NewAsyncClient(serviceAddress string, opts ...ClientOption) (AsyncClient, e
 	}, c.forwardWrite)
 
 	if options.failureInjection.Contains(DizzyShardManager) {
-		shardManager, err = internal.NewDizzyShardManager(internal.NewShardStrategy(), rpcProvider, serviceAddress,
+		shardManager, err = shard.NewDizzyManager(shard.NewStrategy(), rpcProvider, serviceAddress,
 			options.namespace, options.requestTimeout, c.writeBatchManager.ShardsReplaced)
 	} else {
-		shardManager, err = internal.NewShardManager(internal.NewShardStrategy(), rpcProvider, serviceAddress,
+		shardManager, err = shard.NewManager(shard.NewStrategy(), rpcProvider, serviceAddress,
 			options.namespace, options.requestTimeout, c.writeBatchManager.ShardsReplaced)
 	}
 	if err != nil {

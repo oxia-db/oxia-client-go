@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package rpc
 
 import (
 	"context"
@@ -35,7 +35,8 @@ import (
 
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/common/failpoint"
-	"github.com/oxia-db/oxia-client-go/internal/common/rpc"
+	commonrpc "github.com/oxia-db/oxia-client-go/internal/common/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -207,7 +208,7 @@ func unreachableAddress(t *testing.T) string {
 }
 
 type testShardManager struct {
-	ShardManager
+	shard.Manager
 	leader atomic.Pointer[string]
 }
 
@@ -217,7 +218,7 @@ func (m *testShardManager) Leader(int64) string { return *m.leader.Load() }
 
 func (*testShardManager) Changed() <-chan struct{} { return nil }
 
-func executeTestWrite(ctx context.Context, provider RpcProvider, shardId int64) error {
+func executeTestWrite(ctx context.Context, provider Provider, shardId int64) error {
 	_, err := provider.ExecuteWrite(ctx, shardId, func() (*proto.WriteRequest, error) {
 		return &proto.WriteRequest{
 			Shard: &shardId,
@@ -229,26 +230,26 @@ func executeTestWrite(ctx context.Context, provider RpcProvider, shardId int64) 
 
 type shardRequest struct {
 	name    string
-	execute func(context.Context, RpcProvider) error
+	execute func(context.Context, Provider) error
 }
 
 func shardRequests(shardId *int64) []shardRequest {
 	return []shardRequest{
-		{"write", func(ctx context.Context, provider RpcProvider) error {
+		{"write", func(ctx context.Context, provider Provider) error {
 			return executeTestWrite(ctx, provider, *shardId)
 		}},
-		{"read", func(ctx context.Context, provider RpcProvider) error {
+		{"read", func(ctx context.Context, provider Provider) error {
 			_, err := provider.ExecuteRead(ctx, &proto.ReadRequest{
 				Shard: shardId,
 				Gets:  []*proto.GetRequest{{Key: "key"}},
 			})
 			return err
 		}},
-		{"list", func(ctx context.Context, provider RpcProvider) error {
+		{"list", func(ctx context.Context, provider Provider) error {
 			return provider.ExecuteList(ctx, &proto.ListRequest{Shard: shardId},
 				func(*proto.ListResponse) error { return nil })
 		}},
-		{"range-scan", func(ctx context.Context, provider RpcProvider) error {
+		{"range-scan", func(ctx context.Context, provider Provider) error {
 			return provider.ExecuteRangeScan(ctx, &proto.RangeScanRequest{Shard: shardId},
 				func(*proto.RangeScanResponse) error { return nil })
 		}},
@@ -281,7 +282,7 @@ func TestRpcProviderRequestToHangingAddressFailsAfterConnectTimeout(t *testing.T
 	})
 
 	provider := newRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, listener.Addr().String(),
-		func() ShardManager { return nil }, nil)
+		func() shard.Manager { return nil }, nil)
 	t.Cleanup(func() { _ = provider.Close() })
 
 	start := time.Now()
@@ -315,8 +316,8 @@ func TestRpcProvider_RetryWhenShardLeaderIsUnreachable(t *testing.T) {
 				}
 				return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 			}
-			provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, newLeader,
-				func() ShardManager { return shardManager }, grpc.WithContextDialer(dialer))
+			provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, newLeader,
+				func() shard.Manager { return shardManager }, grpc.WithContextDialer(dialer))
 			defer func() {
 				assert.NoError(t, provider.Close())
 			}()
@@ -343,8 +344,8 @@ func TestRpcProvider_RetryWhenHintedLeaderIsUnreachable(t *testing.T) {
 			})
 			shardManager.leader.Store(&oldLeader)
 
-			provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, newLeader,
-				func() ShardManager { return shardManager })
+			provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, newLeader,
+				func() shard.Manager { return shardManager })
 			defer func() {
 				assert.NoError(t, provider.Close())
 			}()
@@ -373,8 +374,8 @@ func TestRpcProvider_WritesGoToTheNewLeader(t *testing.T) {
 	oldLeaderAddress := startTestOxiaClientServer(t, oldLeader)
 	shardManager.leader.Store(&oldLeaderAddress)
 
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, newLeaderAddress,
-		func() ShardManager { return shardManager })
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, newLeaderAddress,
+		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()
@@ -411,7 +412,7 @@ func TestRpcProviderWritesGoToTheNewLeaderWhenTheOldStreamFailsToClose(t *testin
 	})
 
 	provider := newRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, newLeaderAddress,
-		func() ShardManager { return shardManager }, failpoints)
+		func() shard.Manager { return shardManager }, failpoints)
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()
@@ -447,8 +448,8 @@ func TestRpcProvider_WriteStreamSetupRespectsTheDeadline(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	}
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, leaderAddress,
-		func() ShardManager { return shardManager }, grpc.WithContextDialer(dialer))
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, leaderAddress,
+		func() shard.Manager { return shardManager }, grpc.WithContextDialer(dialer))
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()
@@ -507,8 +508,8 @@ func TestExecuteWithRetry_ShardRequestErrors(t *testing.T) {
 // unreachable one: the session looks up the shard leader again before its
 // next attempt.
 func TestRpcProvider_KeepAliveFailsFastWhenTargetIsUnreachable(t *testing.T) {
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
-		func() ShardManager { return nil })
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
+		func() shard.Manager { return nil })
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()
@@ -526,17 +527,17 @@ func TestRpcProvider_KeepAliveFailsFastWhenTargetIsUnreachable(t *testing.T) {
 func TestRpcProvider_SessionRequestsFailFastWhenTargetIsNotLeader(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
-		execute func(context.Context, RpcProvider, string) error
+		execute func(context.Context, Provider, string) error
 	}{
-		{"create-session", func(ctx context.Context, provider RpcProvider, target string) error {
+		{"create-session", func(ctx context.Context, provider Provider, target string) error {
 			_, err := provider.CreateSession(ctx, target, &proto.CreateSessionRequest{})
 			return err
 		}},
-		{"keep-alive", func(ctx context.Context, provider RpcProvider, target string) error {
+		{"keep-alive", func(ctx context.Context, provider Provider, target string) error {
 			_, err := provider.KeepAlive(ctx, target, &proto.SessionHeartbeat{})
 			return err
 		}},
-		{"close-session", func(ctx context.Context, provider RpcProvider, target string) error {
+		{"close-session", func(ctx context.Context, provider Provider, target string) error {
 			_, err := provider.CloseSession(ctx, target, &proto.CloseSessionRequest{})
 			return err
 		}},
@@ -548,8 +549,8 @@ func TestRpcProvider_SessionRequestsFailFastWhenTargetIsNotLeader(t *testing.T) 
 				onRequest:  func() { requests.Add(1) },
 			})
 
-			provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
-				func() ShardManager { return nil })
+			provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
+				func() shard.Manager { return nil })
 			defer func() {
 				assert.NoError(t, provider.Close())
 			}()
@@ -565,7 +566,7 @@ func TestRpcProvider_SessionRequestsFailFastWhenTargetIsNotLeader(t *testing.T) 
 // recordingClientPool records the targets that connections are requested for,
 // and fails to connect with err, if set.
 type recordingClientPool struct {
-	rpc.ClientPool
+	commonrpc.ClientPool
 	mutex   sync.Mutex
 	targets []string
 	err     error
@@ -597,8 +598,8 @@ func TestRpcProvider_ShardWithoutLeader(t *testing.T) {
 	shardManager := &testShardManager{}
 	shardManager.leader.Store(&noLeader)
 
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, leader,
-		func() ShardManager { return shardManager })
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, leader,
+		func() shard.Manager { return shardManager })
 	pool := &recordingClientPool{ClientPool: provider.(*rpcProvider).clientPool}
 	provider.(*rpcProvider).clientPool = pool
 	defer func() {
@@ -624,8 +625,8 @@ func TestRpcProvider_ShardWithoutLeader(t *testing.T) {
 // The requests without a shard go to the service address.
 func TestRpcProviderExecuteReadWithoutShard(t *testing.T) {
 	serviceAddress := startTestOxiaClientServer(t, testOxiaClientServer{})
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, serviceAddress,
-		func() ShardManager { return nil })
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, serviceAddress,
+		func() shard.Manager { return nil })
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()
@@ -642,8 +643,8 @@ func TestRpcProviderShardRequestsFailOnUnknownShard(t *testing.T) {
 	shardId := int64(0)
 	for _, tt := range shardRequests(&shardId) {
 		t.Run(tt.name, func(t *testing.T) {
-			provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
-				func() ShardManager { return nil })
+			provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
+				func() shard.Manager { return nil })
 			defer func() {
 				assert.NoError(t, provider.Close())
 			}()
@@ -663,8 +664,8 @@ func TestRpcProviderShardRequestsFailWhenConnectionFails(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			shardManager := &testShardManager{}
 			shardManager.leader.Store(&leader)
-			provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
-				func() ShardManager { return shardManager })
+			provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
+				func() shard.Manager { return shardManager })
 			pool := &recordingClientPool{ClientPool: provider.(*rpcProvider).clientPool, err: errConnect}
 			provider.(*rpcProvider).clientPool = pool
 			defer func() {
@@ -682,23 +683,23 @@ func TestRpcProviderShardRequestsFailWhenConnectionFails(t *testing.T) {
 // fixedTargetRequests are the requests that go to a target chosen by the caller.
 func fixedTargetRequests() []shardRequest {
 	return []shardRequest{
-		{"shard-assignments", func(ctx context.Context, provider RpcProvider) error {
+		{"shard-assignments", func(ctx context.Context, provider Provider) error {
 			_, err := provider.GetShardAssignments(ctx, "", &proto.ShardAssignmentsRequest{})
 			return err
 		}},
-		{"sequence-updates", func(ctx context.Context, provider RpcProvider) error {
+		{"sequence-updates", func(ctx context.Context, provider Provider) error {
 			_, err := provider.GetSequenceUpdates(ctx, "", &proto.GetSequenceUpdatesRequest{})
 			return err
 		}},
-		{"notifications", func(ctx context.Context, provider RpcProvider) error {
+		{"notifications", func(ctx context.Context, provider Provider) error {
 			_, err := provider.GetNotifications(ctx, "", &proto.NotificationsRequest{})
 			return err
 		}},
-		{"create-session", func(ctx context.Context, provider RpcProvider) error {
+		{"create-session", func(ctx context.Context, provider Provider) error {
 			_, err := provider.CreateSession(ctx, "", &proto.CreateSessionRequest{})
 			return err
 		}},
-		{"close-session", func(ctx context.Context, provider RpcProvider) error {
+		{"close-session", func(ctx context.Context, provider Provider) error {
 			_, err := provider.CloseSession(ctx, "", &proto.CloseSessionRequest{})
 			return err
 		}},
@@ -710,8 +711,8 @@ func fixedTargetRequests() []shardRequest {
 func TestRpcProviderFixedTargetRequestsFailWithoutLeader(t *testing.T) {
 	for _, tt := range fixedTargetRequests() {
 		t.Run(tt.name, func(t *testing.T) {
-			provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
-				func() ShardManager { return nil })
+			provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
+				func() shard.Manager { return nil })
 			pool := &recordingClientPool{ClientPool: provider.(*rpcProvider).clientPool}
 			provider.(*rpcProvider).clientPool = pool
 			defer func() {
@@ -726,8 +727,8 @@ func TestRpcProviderFixedTargetRequestsFailWithoutLeader(t *testing.T) {
 
 func TestRpcProviderGetSequenceUpdates(t *testing.T) {
 	target := startTestOxiaClientServer(t, testOxiaClientServer{})
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
-		func() ShardManager { return nil })
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
+		func() shard.Manager { return nil })
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()
@@ -741,8 +742,8 @@ func TestRpcProviderGetSequenceUpdates(t *testing.T) {
 
 func TestRpcProviderStreamRequestsFailOnCanceledContext(t *testing.T) {
 	target := startTestOxiaClientServer(t, testOxiaClientServer{})
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
-		func() ShardManager { return nil })
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, "",
+		func() shard.Manager { return nil })
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()
@@ -825,8 +826,8 @@ func TestRpcProviderListAndRangeScanConsumerError(t *testing.T) {
 	})
 	shardManager := &testShardManager{}
 	shardManager.leader.Store(&address)
-	provider := NewRpcProvider(t.Context(), constant.DefaultNamespace, nil, nil, address,
-		func() ShardManager { return shardManager })
+	provider := NewProvider(t.Context(), constant.DefaultNamespace, nil, nil, address,
+		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, provider.Close())
 	}()

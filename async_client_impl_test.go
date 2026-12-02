@@ -31,13 +31,14 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
 
-	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/batch"
 	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -379,8 +380,8 @@ func TestRerouteDeleteRangeWithPartitionKeyWithoutSuccessor(t *testing.T) {
 func TestCloseClosesShardManager(t *testing.T) {
 	shardManager := &staticShardManager{}
 	ctx, cancel := context.WithCancel(context.Background())
-	rpcProvider := internal.NewRpcProvider(ctx, "default", nil, nil, "localhost:6648",
-		func() internal.ShardManager { return shardManager })
+	rpcProvider := rpc.NewProvider(ctx, "default", nil, nil, "localhost:6648",
+		func() shard.Manager { return shardManager })
 	client := &clientImpl{
 		shardManager:      shardManager,
 		writeBatchManager: batch.NewWriteManager(ctx, nil, nil),
@@ -714,7 +715,7 @@ func TestAsyncClientRangeScanWithoutValuesDropsValues(t *testing.T) {
 // keys whatever the context, like a stream whose responses were already
 // received.
 type staticExecutor struct {
-	internal.Executor
+	rpc.Executor
 	keys map[int64][]string
 	errs map[int64]error
 	// The shards whose scans end only once their context is done, like a scan
@@ -843,23 +844,23 @@ func TestNewAsyncClientServerUnavailable(t *testing.T) {
 // simulate the assignments update a client receives after a shard split.
 type splittableShardManager struct {
 	sync.RWMutex
-	strategy         internal.ShardStrategy
-	shards           []internal.Shard
-	successors       map[int64][]internal.Shard
+	strategy         shard.Strategy
+	shards           []shard.Shard
+	successors       map[int64][]shard.Shard
 	leader           string
 	changed          chan struct{}
-	onShardsReplaced internal.ShardsReplacedListener
+	onShardsReplaced shard.ShardsReplacedListener
 }
 
 // newSplittableShardManager returns a splittableShardManager with a single
 // shard, 0, on the whole hash range, led by the given leader.
 func newSplittableShardManager(leader string) *splittableShardManager {
 	return &splittableShardManager{
-		strategy: internal.NewShardStrategy(),
-		shards: []internal.Shard{
-			{Id: 0, HashRange: internal.HashRange{MinInclusive: 0, MaxInclusive: math.MaxUint32}},
+		strategy: shard.NewStrategy(),
+		shards: []shard.Shard{
+			{Id: 0, HashRange: shard.HashRange{MinInclusive: 0, MaxInclusive: math.MaxUint32}},
 		},
-		successors:       map[int64][]internal.Shard{},
+		successors:       map[int64][]shard.Shard{},
 		leader:           leader,
 		changed:          make(chan struct{}),
 		onShardsReplaced: func(map[int64][]int64) {},
@@ -872,9 +873,9 @@ func (m *splittableShardManager) Get(key string) int64 {
 	m.RLock()
 	defer m.RUnlock()
 	predicate := m.strategy.Get(key)
-	for _, shard := range m.shards {
-		if predicate(shard) {
-			return shard.Id
+	for _, current := range m.shards {
+		if predicate(current) {
+			return current.Id
 		}
 	}
 	panic("shard not found")
@@ -884,8 +885,8 @@ func (m *splittableShardManager) GetAll() []int64 {
 	m.RLock()
 	defer m.RUnlock()
 	ids := make([]int64, 0, len(m.shards))
-	for _, shard := range m.shards {
-		ids = append(ids, shard.Id)
+	for _, current := range m.shards {
+		ids = append(ids, current.Id)
 	}
 	return ids
 }
@@ -895,8 +896,8 @@ func (m *splittableShardManager) Leader(int64) string { return m.leader }
 func (m *splittableShardManager) Exists(shardId int64) bool {
 	m.RLock()
 	defer m.RUnlock()
-	for _, shard := range m.shards {
-		if shard.Id == shardId {
+	for _, current := range m.shards {
+		if current.Id == shardId {
 			return true
 		}
 	}
@@ -907,8 +908,8 @@ func (m *splittableShardManager) GetSuccessors(shardId int64) []int64 {
 	m.RLock()
 	defer m.RUnlock()
 	var ids []int64
-	for _, shard := range m.successors[shardId] {
-		ids = append(ids, shard.Id)
+	for _, current := range m.successors[shardId] {
+		ids = append(ids, current.Id)
 	}
 	return ids
 }
@@ -917,9 +918,9 @@ func (m *splittableShardManager) GetSuccessor(shardId int64, key string) (int64,
 	m.RLock()
 	defer m.RUnlock()
 	predicate := m.strategy.Get(key)
-	for _, shard := range m.successors[shardId] {
-		if predicate(shard) {
-			return shard.Id, true
+	for _, current := range m.successors[shardId] {
+		if predicate(current) {
+			return current.Id, true
 		}
 	}
 	return 0, false
@@ -939,15 +940,15 @@ func (*splittableShardManager) KeySorting() proto.KeySorting {
 func (m *splittableShardManager) split(parent int64, left int64, right int64) {
 	m.Lock()
 	defer m.Unlock()
-	for i, shard := range m.shards {
-		if shard.Id != parent {
+	for i, current := range m.shards {
+		if current.Id != parent {
 			continue
 		}
-		r := shard.HashRange
+		r := current.HashRange
 		mid := r.MinInclusive + (r.MaxInclusive-r.MinInclusive)/2
-		children := []internal.Shard{
-			{Id: left, HashRange: internal.HashRange{MinInclusive: r.MinInclusive, MaxInclusive: mid}},
-			{Id: right, HashRange: internal.HashRange{MinInclusive: mid + 1, MaxInclusive: r.MaxInclusive}},
+		children := []shard.Shard{
+			{Id: left, HashRange: shard.HashRange{MinInclusive: r.MinInclusive, MaxInclusive: mid}},
+			{Id: right, HashRange: shard.HashRange{MinInclusive: mid + 1, MaxInclusive: r.MaxInclusive}},
 		}
 		m.shards = append(append(m.shards[:i], m.shards[i+1:]...), children...)
 		m.successors[parent] = children
@@ -964,7 +965,7 @@ func (m *splittableShardManager) split(parent int64, left int64, right int64) {
 // until it is released, like a batch that the client keeps retrying while the
 // parent is frozen for the split cutover.
 type splitExecutor struct {
-	internal.Executor
+	rpc.Executor
 
 	shardManager *splittableShardManager
 	frozenShard  int64
@@ -1005,7 +1006,7 @@ func (e *splitExecutor) appliedWrites() []string {
 	return append([]string(nil), e.applied...)
 }
 
-func newRerouteTestClient(shardManager *splittableShardManager, executor internal.Executor) *clientImpl {
+func newRerouteTestClient(shardManager *splittableShardManager, executor rpc.Executor) *clientImpl {
 	c := &clientImpl{shardManager: shardManager}
 	batcherFactory := batch.NewBatcherFactory(executor, constant.DefaultNamespace, time.Millisecond,
 		DefaultMaxRequestsPerBatch, metrics.NewMetrics(noop.NewMeterProvider()), DefaultRequestTimeout)
@@ -1109,8 +1110,8 @@ func TestRerouteKeepsEphemeralWriteOrderAcrossSplit(t *testing.T) {
 	}
 	client := newRerouteTestClient(shardManager, executor)
 	defer func() { assert.NoError(t, client.writeBatchManager.Close()) }()
-	rpcProvider := internal.NewRpcProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
-		func() internal.ShardManager { return shardManager })
+	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+		func() shard.Manager { return shardManager })
 	defer func() { assert.NoError(t, rpcProvider.Close()) }()
 	client.options = options
 	client.sessions = newSessions(t.Context(), shardManager, rpcProvider, options)

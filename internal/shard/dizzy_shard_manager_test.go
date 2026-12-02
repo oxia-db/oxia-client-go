@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package shard
 
 import (
 	"testing"
@@ -26,7 +26,7 @@ import (
 
 // Every request goes to the lookup address, whatever the shard leader.
 func TestDizzyShardManagerLeader(t *testing.T) {
-	sm, err := NewDizzyShardManager(NewShardStrategy(), &singleAssignmentsRpcProvider{}, "lookup:6648", "default",
+	sm, err := NewDizzyManager(NewStrategy(), &singleAssignmentsRpcProvider{}, "lookup:6648", "default",
 		10*time.Second, nil)
 	require.NoError(t, err)
 	defer func() {
@@ -40,7 +40,7 @@ func TestDizzyShardManagerLeader(t *testing.T) {
 
 func TestNewDizzyShardManagerFailsWithoutAssignments(t *testing.T) {
 	provider := &failingAssignmentsRpcProvider{err: constant.ErrNamespaceNotFound}
-	sm, err := NewDizzyShardManager(NewShardStrategy(), provider, "lookup:6648", "default", 10*time.Second, nil)
+	sm, err := NewDizzyManager(NewStrategy(), provider, "lookup:6648", "default", 10*time.Second, nil)
 	assert.ErrorIs(t, err, constant.ErrNamespaceNotFound)
 	assert.Nil(t, sm)
 }
