@@ -1,5 +1,7 @@
 # Oxia Go client SDK
 
+[![CI](https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml/badge.svg)](https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml)
+
 The Go client SDK for [Oxia](https://github.com/oxia-db/oxia), a distributed metadata store and coordination system.
 
 The client is being moved here from the [oxia](https://github.com/oxia-db/oxia) repository. Until the move is complete,
@@ -19,13 +21,16 @@ defer client.Close()
 _, _, err = client.Put(ctx, "/my-key", []byte("value"))
 ```
 
-The package name is `oxia`. See the [user guide](https://oxia-db.github.io/docs/clients/go) for more.
+The package name is `oxia`. See the [user guide](https://oxia-db.github.io/docs/clients/go) for more. To move from
+`github.com/oxia-db/oxia/oxia`, see [MIGRATION.md](MIGRATION.md).
 
 ## Development
 
 ```bash
 make build
 make test
+make test-integration # needs Docker
+make check-coverage
 make lint
 make license-check
 ```
