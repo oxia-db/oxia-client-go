@@ -16,33 +16,41 @@ package oxia
 
 import "github.com/oxia-db/oxia-client-go/internal/client"
 
-// ServiceResolver resolves a service name to a set of network addresses.
+// ServiceResolver resolves the addresses of the servers that the client connects
+// to. See [WithDialResolver].
 //
-// Resolve may be called multiple times with different endpoints and
-// concurrently. Implementations must be safe for concurrent use.
-// The caller owns the resolver's lifecycle.
+// The caller owns the lifecycle of the resolver: closing the client doesn't stop
+// it. Its methods can be called concurrently.
 type ServiceResolver interface {
-	// Scheme returns the URI scheme handled by this resolver (e.g. "dns", "tls").
+	// Scheme returns the scheme of the addresses that the resolver handles, such
+	// as "my-resolver" for "my-resolver:///my-endpoint". It must not be empty.
 	Scheme() string
 
-	// Resolve resolves the given endpoint and calls updater with the addresses.
-	// The updater must be called at least once, and again whenever addresses change.
-	// Resolve must return promptly; launch long-running work in a goroutine.
+	// Resolve resolves an endpoint, which is the address without its scheme, and
+	// calls updater with the host:port addresses. It must call updater at least
+	// once, and again whenever the addresses change.
+	//
+	// It is called for each connection, possibly with different endpoints. It
+	// must return promptly: do the long work in a goroutine.
 	Resolve(endpoint string, updater AddressUpdater)
 }
 
-// AddressUpdater is a callback that the ServiceResolver uses to push
-// updated addresses to the underlying transport.
+// AddressUpdater is the function that a [ServiceResolver] calls with the current
+// host:port addresses of an endpoint. Each call replaces the previous addresses.
 //
-// If an error is returned, the resolver should try to resolve the
-// target again. The resolver should use a backoff timer to prevent
-// overloading the server with requests. If a resolver is certain that
-// reresolving will not change the result, e.g. because it is
-// a watch-based resolver, returned errors can be ignored.
+// When it returns an error, the resolver should resolve the endpoint again, with
+// a backoff to not overload the server. A resolver for which that would not
+// change the result, such as one that watches the addresses, can ignore the
+// error.
+//
+//	type AddressUpdater func(addresses []string) error
 type AddressUpdater = client.AddressUpdater
 
-// WithDialResolver configures the client to use a custom ServiceResolver
-// for discovering server addresses.
+// WithDialResolver makes the client resolve the addresses that have the scheme
+// of sr with it. It applies to the service address, and to the addresses that
+// the servers report.
+//
+// sr must not be nil, and its scheme must not be empty.
 func WithDialResolver(sr ServiceResolver) ClientOption {
 	return client.WithDialResolver(sr)
 }

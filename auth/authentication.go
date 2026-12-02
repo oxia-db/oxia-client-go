@@ -12,10 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package auth provides the credentials that the Oxia clients send to the
+// servers.
+//
+// Pass them to oxia.WithAuthentication, or to oxia.NewAdminClient:
+//
+//	authentication := auth.NewTokenAuthenticationWithToken(token, true)
+//	client, err := oxia.NewSyncClient("tls://my-oxia-service:6648", oxia.WithAuthentication(authentication))
 package auth
 
 import "google.golang.org/grpc/credentials"
 
+// Authentication is the credentials of a client.
+//
+// [NewTokenAuthenticationWithToken] and [NewTokenAuthenticationWithFunc] create
+// the ones that use a token. Any implementation of the gRPC
+// [credentials.PerRPCCredentials] can be used too. Its methods can be called
+// concurrently.
 type Authentication interface {
+	// PerRPCCredentials provides the metadata that is sent with each request,
+	// and tells whether it requires a secure connection.
 	credentials.PerRPCCredentials
 }
