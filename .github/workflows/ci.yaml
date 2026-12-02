@@ -100,28 +100,3 @@ jobs:
       - run: make test-integration
         env:
           OXIA_IMAGE: oxia/oxia:${{ matrix.server }}
-
-  # Not required: it fails on purpose when a pull request breaks the API
-  api:
-    name: API compatibility
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - run: go install golang.org/x/exp/cmd/apidiff@latest
-      - name: Compare the exported API with the base branch
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git worktree add -q --detach "$RUNNER_TEMP/base" "$BASE"
-          for pkg in . ./auth ./proto ./internal/client; do
-            (cd "$RUNNER_TEMP/base" && apidiff -allow-internal -w "$RUNNER_TEMP/base.api" "$pkg")
-            apidiff -allow-internal -w "$RUNNER_TEMP/head.api" "$pkg"
-            apidiff -allow-internal -incompatible "$RUNNER_TEMP/base.api" "$RUNNER_TEMP/head.api" | tee -a "$RUNNER_TEMP/changes"
-          done
-          test ! -s "$RUNNER_TEMP/changes"

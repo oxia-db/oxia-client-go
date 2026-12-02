@@ -20,13 +20,11 @@ import (
 )
 
 const (
-	ShardStatusUnknown     = ShardStatus_ShardStatusUnknown
 	ShardStatusSteadyState = ShardStatus_SteadyState
 	ShardStatusElection    = ShardStatus_Election
-	ShardStatusDeleting    = ShardStatus_Deleting
 )
 
-// KeySortingType is how a namespace sorts its keys. See [Namespace.GetKeySortingType].
+// KeySortingType is how a namespace sorts its keys.
 type KeySortingType int32
 
 const (
@@ -71,20 +69,6 @@ func (ns *Namespace) NotificationsEnabledOrDefault() bool {
 	return ns.GetNotificationsEnabled()
 }
 
-func (ns *Namespace) GetKeySortingType() (KeySortingType, error) {
-	if ns == nil {
-		return KeySortingType_UNKNOWN, nil
-	}
-	return ParseKeySortingType(ns.GetKeySorting())
-}
-
-func (ns *Namespace) SetKeySortingType(value KeySortingType) {
-	if ns == nil {
-		return
-	}
-	ns.KeySorting = formatKeySortingType(value)
-}
-
 func ParseKeySortingType(value string) (KeySortingType, error) {
 	switch strings.ToLower(value) {
 	case "", "unknown":
@@ -98,33 +82,10 @@ func ParseKeySortingType(value string) (KeySortingType, error) {
 	}
 }
 
-func formatKeySortingType(value KeySortingType) string {
-	switch value {
-	case KeySortingType_NATURAL:
-		return "natural"
-	case KeySortingType_HIERARCHICAL:
-		return "hierarchical"
-	default:
-		return ""
-	}
-}
-
-func ParseShardStatus(value ShardStatus) ShardStatus {
-	switch value {
-	case ShardStatusSteadyState:
-		return ShardStatusSteadyState
-	case ShardStatusElection:
-		return ShardStatusElection
-	case ShardStatusDeleting:
-		return ShardStatusDeleting
-	default:
-		return ShardStatusUnknown
-	}
-}
-
 func (sm *ShardMetadata) GetStatusOrDefault() ShardStatus {
-	if sm == nil {
-		return ShardStatusUnknown
+	status := sm.GetStatus()
+	if _, known := ShardStatus_name[int32(status)]; !known {
+		return ShardStatus_ShardStatusUnknown
 	}
-	return ParseShardStatus(sm.GetStatus())
+	return status
 }
