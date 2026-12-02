@@ -47,7 +47,9 @@ jobs:
           for pkg in . ./auth ./proto ./internal/client; do
             (cd "$RUNNER_TEMP/base" && apidiff -allow-internal -w "$RUNNER_TEMP/base.api" "$pkg")
             apidiff -allow-internal -w "$RUNNER_TEMP/head.api" "$pkg"
-            apidiff -allow-internal -incompatible "$RUNNER_TEMP/base.api" "$RUNNER_TEMP/head.api" | tee -a "$RUNNER_TEMP/changes"
+            # The generated vtproto methods are not part of the API
+            apidiff -allow-internal -incompatible "$RUNNER_TEMP/base.api" "$RUNNER_TEMP/head.api" |
+              sed -E '/^Incompatible changes:$/d; /^- \(\*[A-Za-z0-9_]+\)\.[A-Za-z]+VT(Unsafe)?: removed$/d' | tee -a "$RUNNER_TEMP/changes"
           done
           test -s "$RUNNER_TEMP/changes" || exit 0
           if [ "$BREAKING" != true ]; then
