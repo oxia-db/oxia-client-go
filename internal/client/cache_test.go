@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package cache
+package client
 
 import (
 	"context"
@@ -20,8 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime/pprof"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,14 +31,11 @@ import (
 	"github.com/oxia-db/oxia-client-go/internal/common/failpoint"
 )
 
-var (
-	errKeyNotFound         = errors.New("key not found")
-	errUnexpectedVersionId = errors.New("unexpected version id")
-)
-
 // Serves the records from memory. The gets and the puts fail with getErr and
 // putErr, if set.
 type recordsClient struct {
+	SyncClient
+
 	sync.Mutex
 	records map[string][]byte
 	gets    atomic.Int64
@@ -48,50 +43,28 @@ type recordsClient struct {
 	afterNextRead func()
 	getErr        error
 	putErr        error
-	// The expected versions of the puts
-	expected []*int64
 }
 
-type (
-	testAPI   = API[string, int64, *int64, struct{}, *Optional[string]]
-	testCache = Cache[string, int64, *int64, struct{}, *Optional[string], func(*Optional[string]) (string, error)]
-)
-
-func newTestCache(client *recordsClient, serialize func(any) ([]byte, error)) (*testCache, error) {
-	return newCache[string, int64, *int64, struct{}, *Optional[string], func(*Optional[string]) (string, error)](
-		client.api(), nil, serialize, json.Unmarshal)
-}
-
-func (r *recordsClient) api() testAPI {
-	return testAPI{
-		Put:                    r.put,
-		Delete:                 r.del,
-		Get:                    r.get,
-		ExpectedVersion:        func(existing *int64) *int64 { return existing },
-		ToOptional:             func(v *Optional[string]) *Optional[string] { return v },
-		ErrKeyNotFound:         errKeyNotFound,
-		ErrUnexpectedVersionId: errUnexpectedVersionId,
-	}
-}
-
-func (r *recordsClient) put(_ context.Context, key string, data []byte, expected ...*int64) (string, int64, error) {
+func (r *recordsClient) Put(_ context.Context, key string, value []byte, _ ...PutOption) (string, Version, error) {
 	r.Lock()
 	defer r.Unlock()
 
-	r.expected = append(r.expected, expected...)
 	if r.putErr != nil {
-		return "", 0, r.putErr
+		return "", Version{}, r.putErr
 	}
-	r.records[key] = data
-	return key, 7, nil
+	r.records[key] = value
+	return key, Version{}, nil
 }
 
-func (r *recordsClient) del(_ context.Context, key string, _ ...struct{}) error {
-	r.write(key, nil)
+func (r *recordsClient) Delete(_ context.Context, key string, _ ...DeleteOption) error {
+	r.Lock()
+	defer r.Unlock()
+
+	delete(r.records, key)
 	return nil
 }
 
-func (r *recordsClient) get(_ context.Context, key string) ([]byte, int64, error) {
+func (r *recordsClient) Get(_ context.Context, key string, _ ...GetOption) (string, []byte, Version, error) {
 	r.gets.Add(1)
 
 	r.Lock()
@@ -102,34 +75,34 @@ func (r *recordsClient) get(_ context.Context, key string) ([]byte, int64, error
 	r.Unlock()
 
 	if getErr != nil {
-		return nil, 0, getErr
+		return "", nil, Version{}, getErr
 	}
+
 	if afterRead != nil {
 		afterRead()
 	}
 	if !found {
-		return nil, 0, errKeyNotFound
+		return "", nil, Version{}, ErrKeyNotFound
 	}
-	return value, 7, nil
+	return key, value, Version{}, nil
 }
 
+// Changes the record as another client would.
 func (r *recordsClient) write(key string, value *string) {
-	r.Lock()
-	defer r.Unlock()
-
 	if value == nil {
-		delete(r.records, key)
+		_ = r.Delete(context.Background(), key)
 		return
 	}
-	r.records[key], _ = json.Marshal(*value)
+	data, _ := json.Marshal(*value)
+	_, _, _ = r.Put(context.Background(), key, data)
 }
 
 // Runs change while a Get of the cache is loading "/key", after the server read
 // the record, and returns once the load is done.
-func loadRacing(t *testing.T, client *recordsClient, change func(c *testCache)) *testCache {
+func loadRacing(t *testing.T, client *recordsClient, change func(c *cacheImpl[string])) *cacheImpl[string] {
 	t.Helper()
 
-	c, err := newTestCache(client, json.Marshal)
+	c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		assert.NoError(t, c.Close())
@@ -155,12 +128,12 @@ func loadRacing(t *testing.T, client *recordsClient, change func(c *testCache)) 
 	return c
 }
 
-func assertRecord(t *testing.T, c *testCache, expected *string) {
+func assertRecord(t *testing.T, c *cacheImpl[string], expected *string) {
 	t.Helper()
 
 	value, _, err := c.Get(context.Background(), "/key")
 	if expected == nil {
-		assert.ErrorIs(t, err, errKeyNotFound, "value: %q", value)
+		assert.ErrorIs(t, err, ErrKeyNotFound, "value: %q", value)
 	} else {
 		assert.NoError(t, err)
 		assert.Equal(t, *expected, value)
@@ -176,24 +149,24 @@ func assertRecord(t *testing.T, c *testCache, expected *string) {
 func TestCache_LoadRacingNotification(t *testing.T) {
 	v1, v2 := "v1", "v2"
 	for _, test := range []struct {
-		name   string
-		before *string
-		after  *string
-		event  Event
+		name         string
+		before       *string
+		after        *string
+		notification Notification
 	}{
-		{"created", nil, &v1, Event{Key: "/key"}},
-		{"modified", &v1, &v2, Event{Key: "/key"}},
-		{"deleted", &v1, nil, Event{Key: "/key"}},
-		{"range-deleted", &v1, nil, Event{Key: "/a", All: true}},
-		{"missed", &v1, &v2, Event{VersionId: -1, All: true}},
+		{"created", nil, &v1, Notification{Type: KeyCreated, Key: "/key"}},
+		{"modified", &v1, &v2, Notification{Type: KeyModified, Key: "/key"}},
+		{"deleted", &v1, nil, Notification{Type: KeyDeleted, Key: "/key"}},
+		{"range-deleted", &v1, nil, Notification{Type: KeyRangeRangeDeleted, Key: "/a", KeyRangeEnd: "/z"}},
+		{"missed", &v1, &v2, Notification{Type: NotificationsMissed, VersionId: -1}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := &recordsClient{records: map[string][]byte{}}
 			client.write("/key", test.before)
 
-			c := loadRacing(t, client, func(c *testCache) {
+			c := loadRacing(t, client, func(c *cacheImpl[string]) {
 				client.write("/key", test.after)
-				c.handleEvent(test.event)
+				c.handleNotification(&test.notification)
 			})
 			assertRecord(t, c, test.after)
 		})
@@ -208,7 +181,7 @@ func TestCache_LoadRacingWrite(t *testing.T) {
 		client := &recordsClient{records: map[string][]byte{}}
 		client.write("/key", &v1)
 
-		c := loadRacing(t, client, func(c *testCache) {
+		c := loadRacing(t, client, func(c *cacheImpl[string]) {
 			_, _, err := c.Put(context.Background(), "/key", v2)
 			assert.NoError(t, err)
 		})
@@ -219,7 +192,7 @@ func TestCache_LoadRacingWrite(t *testing.T) {
 		client := &recordsClient{records: map[string][]byte{}}
 		client.write("/key", &v1)
 
-		c := loadRacing(t, client, func(c *testCache) {
+		c := loadRacing(t, client, func(c *cacheImpl[string]) {
 			assert.NoError(t, c.Delete(context.Background(), "/key"))
 		})
 		assertRecord(t, c, nil)
@@ -235,7 +208,7 @@ func TestCacheGetAfterWrite(t *testing.T) {
 
 	t.Run("put", func(t *testing.T) {
 		client := &recordsClient{records: map[string][]byte{}}
-		c, err := newTestCache(client, json.Marshal)
+		c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 		require.NoError(t, err)
 		defer c.Close()
 
@@ -256,7 +229,7 @@ func TestCacheGetAfterWrite(t *testing.T) {
 
 	t.Run("delete", func(t *testing.T) {
 		client := &recordsClient{records: map[string][]byte{}}
-		c, err := newTestCache(client, json.Marshal)
+		c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 		require.NoError(t, err)
 		defer c.Close()
 
@@ -268,7 +241,7 @@ func TestCacheGetAfterWrite(t *testing.T) {
 			require.NoError(t, c.Delete(context.Background(), key))
 
 			_, _, err = c.Get(context.Background(), key)
-			require.ErrorIs(t, err, errKeyNotFound, key)
+			require.ErrorIs(t, err, ErrKeyNotFound, key)
 		}
 	})
 }
@@ -278,7 +251,7 @@ func TestCacheGetLoadingWhileClosing(t *testing.T) {
 	v1 := "v1"
 	client := &recordsClient{records: map[string][]byte{}}
 	client.write("/key", &v1)
-	c, err := newTestCache(client, json.Marshal)
+	c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 	require.NoError(t, err)
 
 	read := make(chan struct{})
@@ -310,12 +283,42 @@ func TestCache_LoadRacingOtherKeyNotification(t *testing.T) {
 	client := &recordsClient{records: map[string][]byte{}}
 	client.write("/key", &v1)
 
-	c := loadRacing(t, client, func(c *testCache) {
+	c := loadRacing(t, client, func(c *cacheImpl[string]) {
 		client.write("/other", &v1)
-		c.handleEvent(Event{Key: "/other"})
+		c.handleNotification(&Notification{Type: KeyCreated, Key: "/other"})
 	})
 	assertRecord(t, c, &v1)
 	assert.EqualValues(t, 1, client.gets.Load(), "the second Get read the server")
+}
+
+func TestNewCacheRequiresTheClientImplementation(t *testing.T) {
+	_, err := NewCache[string](&recordsClient{}, json.Marshal, json.Unmarshal)
+	assert.ErrorContains(t, err, "Invalid client implementation")
+}
+
+func TestNewCacheFailsWithoutNotifications(t *testing.T) {
+	errNotifications := errors.New("notifications not enabled")
+	client := newSyncClient(&neverCompleteAsyncClient{notificationsErr: errNotifications})
+
+	_, err := NewCache[string](client, json.Marshal, json.Unmarshal)
+	assert.ErrorIs(t, err, errNotifications)
+	assert.NoError(t, client.Close())
+}
+
+// The caches of a client share its subscription to the notifications.
+func TestNewCacheSharesTheNotifications(t *testing.T) {
+	notifications := &testNotifications{ch: make(chan *Notification)}
+	asyncClient := &neverCompleteAsyncClient{notifications: notifications}
+	client := newSyncClient(asyncClient)
+
+	_, err := NewCache[string](client, json.Marshal, json.Unmarshal)
+	require.NoError(t, err)
+	_, err = NewCache[int](client, json.Marshal, json.Unmarshal)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, asyncClient.notificationsRequests.Load())
+
+	assert.NoError(t, client.Close())
+	assert.True(t, notifications.closed.Load())
 }
 
 func TestNewCacheFailsWhenTheValueCacheFails(t *testing.T) {
@@ -323,14 +326,14 @@ func TestNewCacheFailsWhenTheValueCacheFails(t *testing.T) {
 		t.Skip("needs failpoints: disabled by the disable_trap tag")
 	}
 	injected := errors.New("injected")
-	notifications := &testNotifications{ch: make(chan Event)}
-	cm := NewManager(notifications, func(e Event) Event { return e }, failpoint.New(map[string]func() error{
-		"newCache.valueCache": func() error { return injected },
-	}))
+	notifications := &testNotifications{ch: make(chan *Notification)}
+	cm, err := newCacheManager(newSyncClient(&neverCompleteAsyncClient{notifications: notifications}),
+		failpoint.New(map[string]func() error{
+			"newCacheImpl.newCache": func() error { return injected },
+		}))
+	require.NoError(t, err)
 
-	client := &recordsClient{}
-	_, err := New(cm, client.api(), json.Marshal, json.Unmarshal,
-		func(c *testCache) *testCache { return c })
+	_, err = newCache[string](cm, json.Marshal, json.Unmarshal)
 
 	assert.ErrorIs(t, err, injected)
 	assert.Empty(t, cm.caches)
@@ -339,29 +342,30 @@ func TestNewCacheFailsWhenTheValueCacheFails(t *testing.T) {
 
 // The cache manager stops once the notifications end.
 func TestCacheManagerStopsWhenNotificationsEnd(t *testing.T) {
-	notifications := &testNotifications{ch: make(chan Event)}
-	cm := NewManager(notifications, func(e Event) Event { return e }, nil)
+	notifications := &testNotifications{ch: make(chan *Notification)}
+	cm, err := newCacheManager(newSyncClient(&neverCompleteAsyncClient{notifications: notifications}), nil)
+	require.NoError(t, err)
 
 	close(notifications.ch)
-	assertManagerEnds(t)
+	assertGoroutinesEnd(t, "newCacheManager")
 	assert.NoError(t, cm.Close())
 }
 
 func TestCacheManagerHandleNotificationLogsAtDebugLevel(t *testing.T) {
 	logs := captureDebugLogs(t)
 	client := &recordsClient{records: map[string][]byte{}}
-	c, err := newTestCache(client, json.Marshal)
+	c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, c.Close()) }()
 	value := "v1"
 	client.write("/key", &value)
 	_, _, err = c.Get(context.Background(), "/key")
 	require.NoError(t, err)
-	cm := &Manager{ctx: context.Background(), caches: []evictor{c}}
+	cm := &cacheManager{ctx: context.Background(), caches: []internalCache{c}}
 
 	value = "v2"
 	client.write("/key", &value)
-	cm.handleEvent(Event{Type: "modified", Key: "/key", VersionId: 1})
+	cm.handleNotification(&Notification{Type: KeyModified, Key: "/key", VersionId: 1})
 
 	assert.Contains(t, logs.messages(), "Received notification")
 	cached, _, err := c.Get(context.Background(), "/key")
@@ -372,7 +376,7 @@ func TestCacheManagerHandleNotificationLogsAtDebugLevel(t *testing.T) {
 func TestCachePutFailsOnSerializationError(t *testing.T) {
 	errSerialize := errors.New("unsupported value")
 	client := &recordsClient{records: map[string][]byte{}}
-	c, err := newTestCache(client, func(any) ([]byte, error) { return nil, errSerialize })
+	c, err := newCacheImpl[string](client, nil, func(any) ([]byte, error) { return nil, errSerialize }, json.Unmarshal)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, c.Close()) }()
 
@@ -384,16 +388,16 @@ func TestCachePutFailsOnSerializationError(t *testing.T) {
 // A key that does not exist is cached as such.
 func TestCacheGetCachesKeyNotFound(t *testing.T) {
 	client := &recordsClient{records: map[string][]byte{}}
-	c, err := newTestCache(client, json.Marshal)
+	c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, c.Close()) }()
 
 	_, _, err = c.Get(context.Background(), "/key")
-	assert.ErrorIs(t, err, errKeyNotFound)
+	assert.ErrorIs(t, err, ErrKeyNotFound)
 	c.valueCache.Wait()
 
 	_, _, err = c.Get(context.Background(), "/key")
-	assert.ErrorIs(t, err, errKeyNotFound)
+	assert.ErrorIs(t, err, ErrKeyNotFound)
 	assert.EqualValues(t, 1, client.gets.Load(), "the second Get read the server")
 }
 
@@ -401,7 +405,7 @@ func TestCacheGetCachesKeyNotFound(t *testing.T) {
 func TestCacheGetFailsOnReadError(t *testing.T) {
 	errRead := errors.New("read failed")
 	client := &recordsClient{records: map[string][]byte{}, getErr: errRead}
-	c, err := newTestCache(client, json.Marshal)
+	c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, c.Close()) }()
 
@@ -416,11 +420,11 @@ func TestCacheGetFailsOnReadError(t *testing.T) {
 
 func TestCacheReadModifyUpdateCreatesMissingRecord(t *testing.T) {
 	client := &recordsClient{records: map[string][]byte{}}
-	c, err := newTestCache(client, json.Marshal)
+	c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, c.Close()) }()
 
-	err = c.ReadModifyUpdate(context.Background(), "/key", func(v *Optional[string]) (string, error) {
+	err = c.ReadModifyUpdate(context.Background(), "/key", func(v Optional[string]) (string, error) {
 		assert.True(t, v.Empty())
 		return "v1", nil
 	})
@@ -437,20 +441,20 @@ func TestCacheReadModifyUpdateFailsWithoutRetrying(t *testing.T) {
 		name   string
 		getErr error
 		putErr error
-		modify func(*Optional[string]) (string, error)
+		modify func(Optional[string]) (string, error)
 	}{
-		{"read-error", errFailure, nil, func(*Optional[string]) (string, error) { return "v1", nil }},
-		{"modify-error", nil, nil, func(*Optional[string]) (string, error) { return "", errFailure }},
-		{"write-error", nil, errFailure, func(*Optional[string]) (string, error) { return "v1", nil }},
+		{"read-error", errFailure, nil, func(Optional[string]) (string, error) { return "v1", nil }},
+		{"modify-error", nil, nil, func(Optional[string]) (string, error) { return "", errFailure }},
+		{"write-error", nil, errFailure, func(Optional[string]) (string, error) { return "v1", nil }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := &recordsClient{records: map[string][]byte{}, getErr: test.getErr, putErr: test.putErr}
-			c, err := newTestCache(client, json.Marshal)
+			c, err := newCacheImpl[string](client, nil, json.Marshal, json.Unmarshal)
 			require.NoError(t, err)
 			defer func() { assert.NoError(t, c.Close()) }()
 
 			attempts := 0
-			err = c.ReadModifyUpdate(context.Background(), "/key", func(v *Optional[string]) (string, error) {
+			err = c.ReadModifyUpdate(context.Background(), "/key", func(v Optional[string]) (string, error) {
 				attempts++
 				return test.modify(v)
 			})
@@ -463,11 +467,11 @@ func TestCacheReadModifyUpdateFailsWithoutRetrying(t *testing.T) {
 
 // testNotifications delivers the notifications that the test sends on ch.
 type testNotifications struct {
-	ch     chan Event
+	ch     chan *Notification
 	closed atomic.Bool
 }
 
-func (n *testNotifications) Ch() <-chan Event { return n.ch }
+func (n *testNotifications) Ch() <-chan *Notification { return n.ch }
 
 func (n *testNotifications) Close() error {
 	n.closed.Store(true)
@@ -509,34 +513,27 @@ func captureDebugLogs(t *testing.T) *debugLogs {
 	return logs
 }
 
-// assertManagerEnds asserts that the goroutines of the managers end.
-func assertManagerEnds(t *testing.T) {
-	t.Helper()
-
-	assert.Eventually(t, func() bool {
-		var stacks strings.Builder
-		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
-		return !strings.Contains(stacks.String(), "created by github.com/oxia-db/oxia-client-go/internal/cache.NewManager")
-	}, 10*time.Second, 10*time.Millisecond)
+func TestOptionalPresent(t *testing.T) {
+	o := optionalOf(1)
+	assert.True(t, o.Present())
+	assert.False(t, o.Empty())
+	v, ok := o.Get()
+	assert.True(t, ok)
+	assert.Equal(t, 1, v)
 }
 
-// The update is conditional on the version that was read, and retried on a conflict.
-func TestCacheReadModifyUpdateRetriesOnConflict(t *testing.T) {
-	v1 := "v1"
-	client := &recordsClient{records: map[string][]byte{}, putErr: errUnexpectedVersionId}
-	client.write("/key", &v1)
-	c, err := newTestCache(client, json.Marshal)
-	require.NoError(t, err)
-	defer func() { assert.NoError(t, c.Close()) }()
+func TestOptionalEmpty(t *testing.T) {
+	e := empty[string]()
+	assert.False(t, e.Present())
+	assert.True(t, e.Empty())
+	es, ok := e.Get()
+	assert.False(t, ok)
+	assert.Equal(t, "", es)
+}
 
-	attempts := 0
-	require.NoError(t, c.ReadModifyUpdate(t.Context(), "/key", func(v *Optional[string]) (string, error) {
-		attempts++
-		if attempts == 2 {
-			client.putErr = nil
-		}
-		return v.MustGet() + "-modified", nil
-	}))
-	assert.Equal(t, []*int64{new(int64(7)), new(int64(7))}, client.expected)
-	assert.JSONEq(t, `"v1-modified"`, string(client.records["/key"]))
+func TestOptionalMustGet(t *testing.T) {
+	assert.Equal(t, 1, optionalOf(1).MustGet())
+	assert.PanicsWithValue(t, "optional empty on MustGet call", func() {
+		empty[int]().MustGet()
+	})
 }

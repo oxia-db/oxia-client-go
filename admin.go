@@ -43,26 +43,6 @@ type AdminClient interface {
 	SplitShard(ctx context.Context, namespace string, shardId int64, splitPoint *uint32) *SplitShardResult
 }
 
-// SplitShardResult is the result of [AdminClient].SplitShard.
-type SplitShardResult struct {
-	LeftChildShardId  int64
-	RightChildShardId int64
-	Error             error
-}
-
 func NewAdminClient(adminAddr string, tlsConf *tls.Config, authentication auth.Authentication) (AdminClient, error) {
-	return &adminClient{client.NewAdminClient(adminAddr, tlsConf, authentication, client.AdminErrors{
-		Unauthorized:    ErrUnauthorized,
-		Unauthenticated: ErrUnauthenticated,
-		Unknown:         ErrUnknown,
-	})}, nil
-}
-
-type adminClient struct {
-	*client.AdminClient
-}
-
-func (a *adminClient) SplitShard(ctx context.Context, namespace string, shardId int64, splitPoint *uint32) *SplitShardResult {
-	left, right, err := a.AdminClient.SplitShard(ctx, namespace, shardId, splitPoint)
-	return &SplitShardResult{LeftChildShardId: left, RightChildShardId: right, Error: err}
+	return client.NewAdminClient(adminAddr, tlsConf, authentication)
 }

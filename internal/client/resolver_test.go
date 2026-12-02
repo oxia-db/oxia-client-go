@@ -49,7 +49,7 @@ type testServiceResolver struct {
 
 func (*testServiceResolver) Scheme() string { return "test" }
 
-func (r *testServiceResolver) Resolve(endpoint string, updater func(addresses []string) error) {
+func (r *testServiceResolver) Resolve(endpoint string, updater AddressUpdater) {
 	r.endpoints = append(r.endpoints, endpoint)
 	_ = updater(r.addresses)
 }
