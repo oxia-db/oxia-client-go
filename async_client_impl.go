@@ -24,11 +24,10 @@ import (
 	"go.uber.org/multierr"
 	"google.golang.org/grpc"
 
-	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
-	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
-
 	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/batch"
+	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
+	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
@@ -744,4 +743,99 @@ func (c *clientImpl) GetNotifications() (Notifications, error) {
 	c.notifications = append(c.notifications, nm)
 
 	return nm, nil
+}
+
+func toPutResult(originalKey string, r *proto.PutResponse) PutResult {
+	if err := toError(r.Status); err != nil {
+		return PutResult{
+			Err: err,
+		}
+	}
+	pr := PutResult{
+		Version: toVersion(r.Version),
+	}
+
+	if r.Key != nil {
+		pr.Key = r.GetKey()
+	} else {
+		pr.Key = originalKey
+	}
+
+	return pr
+}
+
+func toDeleteResult(r *proto.DeleteResponse) error {
+	return toError(r.Status)
+}
+
+func toDeleteRangeResult(r *proto.DeleteRangeResponse) error {
+	return toError(r.Status)
+}
+
+func toGetResult(r *proto.GetResponse, originalKey string, err error) GetResult {
+	if err != nil {
+		return GetResult{Err: err}
+	}
+
+	if err := toError(r.Status); err != nil {
+		return GetResult{
+			Err: err,
+		}
+	}
+	gr := GetResult{
+		Value:   r.Value,
+		Version: toVersion(r.Version),
+	}
+
+	if r.Key != nil {
+		gr.Key = r.GetKey()
+	} else {
+		gr.Key = originalKey
+	}
+
+	return gr
+}
+
+func toVersion(version *proto.Version) Version {
+	v := Version{
+		VersionId:          version.VersionId,
+		ModificationsCount: version.ModificationsCount,
+		CreatedTimestamp:   version.CreatedTimestamp,
+		ModifiedTimestamp:  version.ModifiedTimestamp,
+		Ephemeral:          version.SessionId != nil,
+	}
+	if version.ClientIdentity != nil {
+		v.ClientIdentity = *version.ClientIdentity
+	}
+	if version.SessionId != nil {
+		v.SessionId = *version.SessionId
+	}
+
+	return v
+}
+
+func toError(status proto.Status) error {
+	switch status {
+	case proto.Status_OK:
+		return nil
+	case proto.Status_UNEXPECTED_VERSION_ID:
+		return ErrUnexpectedVersionId
+	case proto.Status_KEY_NOT_FOUND:
+		return ErrKeyNotFound
+	case proto.Status_INVALID_ARGUMENT:
+		return ErrInvalidOptions
+	default:
+		return ErrUnknownStatus
+	}
+}
+
+func toSecondaryIndexes(secondaryIndexes []*secondaryIdxOption) (res []*proto.SecondaryIndex) {
+	for _, si := range secondaryIndexes {
+		res = append(res, &proto.SecondaryIndex{
+			IndexName:    si.indexName,
+			SecondaryKey: si.secondaryKey,
+		})
+	}
+
+	return res
 }

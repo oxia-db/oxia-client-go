@@ -27,6 +27,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/oxia-db/oxia-client-go/auth"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 func TestWithDialResolver(t *testing.T) {
@@ -159,3 +160,106 @@ func (*mockAuthentication) GetRequestMetadata(context.Context, ...string) (map[s
 }
 
 func (*mockAuthentication) RequireTransportSecurity() bool { return false }
+
+func TestSecondaryIndexNameValidation(t *testing.T) {
+	_, err := newPutOptions([]PutOption{SecondaryIndex("tenant/users", "email")})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "must not contain '/'")
+
+	_, err = newPutOptions([]PutOption{SecondaryIndex("tenant", "users/email")})
+	assert.NoError(t, err)
+}
+
+func TestInvalidArgumentStatus(t *testing.T) {
+	result := toPutResult("key", &proto.PutResponse{Status: proto.Status_INVALID_ARGUMENT})
+	assert.ErrorIs(t, result.Err, ErrInvalidOptions)
+}
+
+func TestSequenceKeysDeltasValidation(t *testing.T) {
+	_, err := newPutOptions([]PutOption{SequenceKeysDeltas(1)})
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "requires PartitionKey()")
+
+	_, err = newPutOptions([]PutOption{SequenceKeysDeltas(1), PartitionKey("p"), ExpectedVersionId(1)})
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "does not allow to specify an ExpectedVersionId")
+
+	_, err = newPutOptions([]PutOption{SequenceKeysDeltas(0, 1), PartitionKey("p")})
+	assert.ErrorIs(t, err, ErrInvalidOptions)
+	assert.ErrorContains(t, err, "first delta in sequence keys delta must always be > 0")
+
+	putOpts, err := newPutOptions([]PutOption{SequenceKeysDeltas(1, 0), PartitionKey("p")})
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{1, 0}, putOpts.sequenceKeysDeltas)
+}
+
+func TestNewClientConfig(t *testing.T) {
+	options, err := newClientOptions("serviceAddress")
+	assert.NoError(t, err)
+
+	assert.Equal(t, "serviceAddress", options.serviceAddress)
+	assert.Equal(t, DefaultBatchLinger, options.batchLinger)
+	assert.Equal(t, DefaultMaxRequestsPerBatch, options.maxRequestsPerBatch)
+	assert.Equal(t, DefaultRequestTimeout, options.requestTimeout)
+}
+
+func TestWithBatchLinger(t *testing.T) {
+	for _, item := range []struct {
+		batchLinger         time.Duration
+		expectedBatchLinger time.Duration
+		expectedErr         error
+	}{
+		{-1, DefaultBatchLinger, ErrInvalidOptionBatchLinger},
+		{0, 0, nil},
+		{1, 1, nil},
+	} {
+		options, err := newClientOptions("serviceAddress", WithBatchLinger(item.batchLinger))
+		assert.Equal(t, item.expectedBatchLinger, options.batchLinger)
+		assert.ErrorIs(t, err, item.expectedErr)
+	}
+}
+
+func TestWithMaxRequestsPerBatch(t *testing.T) {
+	for _, item := range []struct {
+		maxRequestsPerBatch         int
+		expectedMaxRequestsPerBatch int
+		expectedErr                 error
+	}{
+		{-1, DefaultMaxRequestsPerBatch, ErrInvalidOptionMaxRequestsPerBatch},
+		{0, DefaultMaxRequestsPerBatch, ErrInvalidOptionMaxRequestsPerBatch},
+		{1, 1, nil},
+	} {
+		options, err := newClientOptions("serviceAddress", WithMaxRequestsPerBatch(item.maxRequestsPerBatch))
+		assert.Equal(t, item.expectedMaxRequestsPerBatch, options.maxRequestsPerBatch)
+		assert.ErrorIs(t, err, item.expectedErr)
+	}
+}
+
+func TestWithRequestTimeout(t *testing.T) {
+	for _, item := range []struct {
+		requestTimeout         time.Duration
+		expectedRequestTimeout time.Duration
+		expectedErr            error
+	}{
+		{-1, DefaultRequestTimeout, ErrInvalidOptionRequestTimeout},
+		{0, DefaultRequestTimeout, ErrInvalidOptionRequestTimeout},
+		{1, 1, nil},
+	} {
+		options, err := newClientOptions("serviceAddress", WithRequestTimeout(item.requestTimeout))
+		assert.Equal(t, item.expectedRequestTimeout, options.RequestTimeout())
+		assert.ErrorIs(t, err, item.expectedErr)
+	}
+}
+
+func TestShowInternalKeysAppliesToListAndRangeScanOnly(t *testing.T) {
+	assert.True(t, newListOptions([]ListOption{ShowInternalKeys(true)}).showInternalKeys)
+	assert.True(t, newRangeScanOptions([]RangeScanOption{ShowInternalKeys(true)}).showInternalKeys)
+	assert.Equal(t, newGetOptions(nil), newGetOptions([]GetOption{ShowInternalKeys(true)}))
+}
+
+func TestEndInclusiveAppliesToListAndRangeScanOnly(t *testing.T) {
+	assert.True(t, newListOptions([]ListOption{EndInclusive()}).endInclusive)
+	assert.True(t, newRangeScanOptions([]RangeScanOption{EndInclusive()}).endInclusive)
+	assert.Equal(t, newGetOptions(nil), newGetOptions([]GetOption{EndInclusive()}))
+}

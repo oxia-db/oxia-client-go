@@ -727,3 +727,14 @@ func TestWrapAdminErrorPreservesCause(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnknown)
 	assert.True(t, errors.Is(err, cause))
 }
+
+func TestWrapAdminErrorWithoutCause(t *testing.T) {
+	assert.Same(t, ErrUnauthorized, wrapAdminError(ErrUnauthorized, nil))
+}
+
+func TestAdminErrorWithoutCause(t *testing.T) {
+	err := &adminError{kind: ErrUnauthenticated}
+	assert.Equal(t, "unauthenticated", err.Error())
+	assert.ErrorIs(t, err, ErrUnauthenticated)
+	assert.NoError(t, errors.Unwrap(err))
+}
