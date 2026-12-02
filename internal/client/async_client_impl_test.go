@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package client
 
 import (
 	"context"
@@ -792,7 +792,7 @@ func newScanTestClient(executor *staticExecutor, shards ...int64) *clientImpl {
 func assertGoroutinesEnd(t *testing.T, function string) {
 	t.Helper()
 
-	createdBy := "created by github.com/oxia-db/oxia-client-go." + function + " in goroutine"
+	createdBy := "created by github.com/oxia-db/oxia-client-go/internal/client." + function + " in goroutine"
 	assert.Eventually(t, func() bool {
 		var stacks strings.Builder
 		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
