@@ -16,41 +16,33 @@ package proto
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/proto"
 )
 
-var appendRequest = &Append{
-	Term: 1,
-	Entry: &LogEntry{
-		Term:      1,
-		Offset:    128,
-		Value:     make([]byte, 1024),
-		Timestamp: uint64(time.Now().UnixNano()),
-	},
-	CommitOffset: 128,
+var writeRequest = &WriteRequest{
+	Puts: []*PutRequest{{Key: "a", Value: make([]byte, 1024)}},
 }
 
 func Benchmark_ProtoMarshall(b *testing.B) {
 	for i := 0; i < b.N; i++ {
-		_, err := proto.Marshal(appendRequest)
+		_, err := proto.Marshal(writeRequest)
 		assert.NoError(b, err)
 	}
 }
 
 func Benchmark_VTProtoMarshall(b *testing.B) {
 	for i := 0; i < b.N; i++ {
-		_, err := appendRequest.MarshalVT()
+		_, err := writeRequest.MarshalVT()
 		assert.NoError(b, err)
 	}
 }
 
 func Benchmark_VTProtoMarshall_WithBuffer(b *testing.B) {
-	buf := make([]byte, appendRequest.SizeVT())
+	buf := make([]byte, writeRequest.SizeVT())
 	for i := 0; i < b.N; i++ {
-		_, err := appendRequest.MarshalToSizedBufferVT(buf)
+		_, err := writeRequest.MarshalToSizedBufferVT(buf)
 		assert.NoError(b, err)
 	}
 }

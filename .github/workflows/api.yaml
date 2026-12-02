@@ -1,0 +1,57 @@
+# Copyright 2023-2026 The Oxia Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: API
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # A pull request that breaks the API on purpose needs the label breaking-change
+  api:
+    name: API compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go install golang.org/x/exp/cmd/apidiff@latest
+      - name: Compare the exported API with the base branch
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BREAKING: ${{ contains(github.event.pull_request.labels.*.name, 'breaking-change') }}
+        run: |
+          git worktree add -q --detach "$RUNNER_TEMP/base" "$BASE"
+          for pkg in . ./auth ./proto ./internal/client; do
+            (cd "$RUNNER_TEMP/base" && apidiff -allow-internal -w "$RUNNER_TEMP/base.api" "$pkg")
+            apidiff -allow-internal -w "$RUNNER_TEMP/head.api" "$pkg"
+            apidiff -allow-internal -incompatible "$RUNNER_TEMP/base.api" "$RUNNER_TEMP/head.api" | tee -a "$RUNNER_TEMP/changes"
+          done
+          test -s "$RUNNER_TEMP/changes" || exit 0
+          if [ "$BREAKING" != true ]; then
+            echo "::error::The pull request breaks the exported API. If that is intended, add the label breaking-change"
+            exit 1
+          fi
+          echo "::warning::The pull request breaks the exported API, as its label breaking-change tells"

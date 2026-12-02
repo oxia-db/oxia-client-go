@@ -39,36 +39,35 @@ func TestVtprotoCodec_RoundTrip(t *testing.T) {
 
 	// Below and above the buffer-pooling threshold
 	for _, size := range []int{16, 64 * 1024} {
-		entry := &proto.LogEntry{Term: 1, Offset: 42, Timestamp: 123, Value: bytes.Repeat([]byte("x"), size)}
+		put := &proto.PutRequest{Key: "a", OpIndex: 42, Value: bytes.Repeat([]byte("x"), size)}
 
-		data, err := codec.Marshal(entry)
+		data, err := codec.Marshal(put)
 		require.NoError(t, err)
 
-		decoded := &proto.LogEntry{}
+		decoded := &proto.PutRequest{}
 		require.NoError(t, codec.Unmarshal(data, decoded))
 		data.Free()
 
-		assert.EqualValues(t, 1, decoded.Term)
-		assert.EqualValues(t, 42, decoded.Offset)
-		assert.EqualValues(t, 123, decoded.Timestamp)
-		assert.Equal(t, entry.Value, decoded.Value)
+		assert.Equal(t, "a", decoded.Key)
+		assert.EqualValues(t, 42, decoded.OpIndex)
+		assert.Equal(t, put.Value, decoded.Value)
 	}
 }
 
 func TestVtprotoCodec_UnmarshalMultiBuffer(t *testing.T) {
 	codec := vtprotoCodec{}
 
-	entry := &proto.LogEntry{Term: 7, Offset: 1, Value: bytes.Repeat([]byte("y"), 4096)}
-	raw, err := entry.MarshalVT()
+	put := &proto.PutRequest{Key: "a", Value: bytes.Repeat([]byte("y"), 4096)}
+	raw, err := put.MarshalVT()
 	require.NoError(t, err)
 
 	// A message split across multiple receive buffers gets reassembled
 	mid := len(raw) / 2
 	data := mem.BufferSlice{mem.SliceBuffer(raw[:mid]), mem.SliceBuffer(raw[mid:])}
 
-	decoded := &proto.LogEntry{}
+	decoded := &proto.PutRequest{}
 	require.NoError(t, codec.Unmarshal(data, decoded))
-	assert.Equal(t, entry.Value, decoded.Value)
+	assert.Equal(t, put.Value, decoded.Value)
 }
 
 // scribblingPool overwrites the buffers it gets back, as the next messages
@@ -86,13 +85,12 @@ func (scribblingPool) Put(buf *[]byte) {
 	}
 }
 
-// A follower keeps the log entries it receives until it applies them, decoding
-// their values without copying: they must not alias the received buffer, which
-// gRPC frees right after unmarshaling.
+// The values that a client receives must not alias the received buffer, which gRPC
+// frees right after unmarshaling.
 func TestVtprotoCodec_UnmarshalOwnsTheBytes(t *testing.T) {
 	codec := vtprotoCodec{}
 
-	msg := &proto.Append{Term: 1, Entry: &proto.LogEntry{Term: 1, Offset: 42, Value: bytes.Repeat([]byte("x"), 64*1024)}}
+	msg := &proto.ReadResponse{Gets: []*proto.GetResponse{{Value: bytes.Repeat([]byte("x"), 64*1024)}}}
 	raw, err := msg.MarshalVT()
 	require.NoError(t, err)
 	pool := scribblingPool{}
@@ -100,10 +98,10 @@ func TestVtprotoCodec_UnmarshalOwnsTheBytes(t *testing.T) {
 	copy(*buf, raw)
 	data := mem.BufferSlice{mem.NewBuffer(buf, pool)}
 
-	decoded := &proto.Append{}
+	decoded := &proto.ReadResponse{}
 	require.NoError(t, codec.Unmarshal(data, decoded))
 	data.Free()
-	assert.True(t, bytes.Equal(msg.Entry.Value, decoded.Entry.Value),
+	assert.True(t, bytes.Equal(msg.Gets[0].Value, decoded.Gets[0].Value),
 		"the decoded value changed along with the received buffer")
 }
 
@@ -145,8 +143,8 @@ func TestVtprotoCodecMarshalReturnsSerializationError(t *testing.T) {
 }
 
 func BenchmarkCodecUnmarshal(b *testing.B) {
-	entry := &proto.LogEntry{Term: 1, Offset: 1, Value: make([]byte, 4096)}
-	raw, err := entry.MarshalVT()
+	put := &proto.PutRequest{Key: "a", Value: make([]byte, 4096)}
+	raw, err := put.MarshalVT()
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -157,7 +155,7 @@ func BenchmarkCodecUnmarshal(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			data := mem.BufferSlice{mem.SliceBuffer(raw)}
-			decoded := &proto.LogEntry{}
+			decoded := &proto.PutRequest{}
 			if err := decoded.UnmarshalVT(data.Materialize()); err != nil {
 				b.Fatal(err)
 			}
@@ -169,7 +167,7 @@ func BenchmarkCodecUnmarshal(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			data := mem.BufferSlice{mem.SliceBuffer(raw)}
-			decoded := &proto.LogEntry{}
+			decoded := &proto.PutRequest{}
 			if err := codec.Unmarshal(data, decoded); err != nil {
 				b.Fatal(err)
 			}
@@ -178,14 +176,14 @@ func BenchmarkCodecUnmarshal(b *testing.B) {
 }
 
 func BenchmarkCodecMarshal(b *testing.B) {
-	entry := &proto.LogEntry{Term: 1, Offset: 1, Value: make([]byte, 4096)}
+	put := &proto.PutRequest{Key: "a", Value: make([]byte, 4096)}
 
 	// The send path of the legacy V1 registration: a fresh full-size buffer
 	// per message
 	b.Run("v1-bridge", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			if _, err := entry.MarshalVT(); err != nil {
+			if _, err := put.MarshalVT(); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -195,7 +193,7 @@ func BenchmarkCodecMarshal(b *testing.B) {
 		codec := vtprotoCodec{}
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			data, err := codec.Marshal(entry)
+			data, err := codec.Marshal(put)
 			if err != nil {
 				b.Fatal(err)
 			}

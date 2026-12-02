@@ -34,35 +34,34 @@ func TestNamespaceNotificationsEnabledOrDefault(t *testing.T) {
 	assert.False(t, (&Namespace{NotificationsEnabled: &disabled}).NotificationsEnabledOrDefault())
 }
 
-func TestNamespaceKeySortingType(t *testing.T) {
-	(*Namespace)(nil).SetKeySortingType(KeySortingType_NATURAL)
-	sorting, err := (*Namespace)(nil).GetKeySortingType()
-	assert.NoError(t, err)
-	assert.Equal(t, KeySortingType_UNKNOWN, sorting)
-
-	for _, expected := range []KeySortingType{
-		KeySortingType_UNKNOWN, KeySortingType_NATURAL, KeySortingType_HIERARCHICAL,
+func TestKeySortingType(t *testing.T) {
+	for value, expected := range map[string]KeySortingType{
+		"":             KeySortingType_UNKNOWN,
+		"unknown":      KeySortingType_UNKNOWN,
+		"natural":      KeySortingType_NATURAL,
+		"Hierarchical": KeySortingType_HIERARCHICAL,
 	} {
-		ns := &Namespace{}
-		ns.SetKeySortingType(expected)
-		sorting, err := ns.GetKeySortingType()
+		sorting, err := ParseKeySortingType(value)
 		assert.NoError(t, err)
 		assert.Equal(t, expected, sorting)
 	}
 
-	_, err = ParseKeySortingType("other")
+	assert.Equal(t, "UNKNOWN", KeySortingType_UNKNOWN.String())
+	assert.Equal(t, "NATURAL", KeySortingType_NATURAL.String())
+	assert.Equal(t, "HIERARCHICAL", KeySortingType_HIERARCHICAL.String())
+
+	_, err := ParseKeySortingType("other")
 	assert.Error(t, err)
 }
 
 func TestShardMetadataGetStatusOrDefault(t *testing.T) {
-	assert.Equal(t, ShardStatusUnknown, (*ShardMetadata)(nil).GetStatusOrDefault())
+	assert.Equal(t, ShardStatus_ShardStatusUnknown, (*ShardMetadata)(nil).GetStatusOrDefault())
 	for _, status := range []ShardStatus{
-		ShardStatusUnknown, ShardStatusSteadyState, ShardStatusElection, ShardStatusDeleting,
+		ShardStatus_ShardStatusUnknown, ShardStatusSteadyState, ShardStatusElection, ShardStatus_Deleting,
 	} {
 		assert.Equal(t, status, (&ShardMetadata{Status: status}).GetStatusOrDefault())
 	}
 	for _, status := range []ShardStatus{-1, 4} {
-		assert.Equal(t, ShardStatusUnknown, ParseShardStatus(status))
-		assert.Equal(t, ShardStatusUnknown, (&ShardMetadata{Status: status}).GetStatusOrDefault())
+		assert.Equal(t, ShardStatus_ShardStatusUnknown, (&ShardMetadata{Status: status}).GetStatusOrDefault())
 	}
 }

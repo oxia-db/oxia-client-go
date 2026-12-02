@@ -20,11 +20,30 @@ import (
 )
 
 const (
-	ShardStatusUnknown     = ShardStatus_ShardStatusUnknown
 	ShardStatusSteadyState = ShardStatus_SteadyState
 	ShardStatusElection    = ShardStatus_Election
-	ShardStatusDeleting    = ShardStatus_Deleting
 )
+
+// KeySortingType is how a namespace sorts its keys.
+type KeySortingType int32
+
+const (
+	KeySortingType_UNKNOWN      KeySortingType = 0 //nolint:revive // The name that protoc generated.
+	KeySortingType_NATURAL      KeySortingType = 1 //nolint:revive // The name that protoc generated.
+	KeySortingType_HIERARCHICAL KeySortingType = 2 //nolint:revive // The name that protoc generated.
+)
+
+// String returns the name of the type.
+func (t KeySortingType) String() string {
+	switch t {
+	case KeySortingType_NATURAL:
+		return "NATURAL"
+	case KeySortingType_HIERARCHICAL:
+		return "HIERARCHICAL"
+	default:
+		return "UNKNOWN"
+	}
+}
 
 func (ds *DataServerIdentity) GetNameOrDefault() string {
 	if ds == nil {
@@ -50,20 +69,6 @@ func (ns *Namespace) NotificationsEnabledOrDefault() bool {
 	return ns.GetNotificationsEnabled()
 }
 
-func (ns *Namespace) GetKeySortingType() (KeySortingType, error) {
-	if ns == nil {
-		return KeySortingType_UNKNOWN, nil
-	}
-	return ParseKeySortingType(ns.GetKeySorting())
-}
-
-func (ns *Namespace) SetKeySortingType(value KeySortingType) {
-	if ns == nil {
-		return
-	}
-	ns.KeySorting = formatKeySortingType(value)
-}
-
 func ParseKeySortingType(value string) (KeySortingType, error) {
 	switch strings.ToLower(value) {
 	case "", "unknown":
@@ -77,33 +82,10 @@ func ParseKeySortingType(value string) (KeySortingType, error) {
 	}
 }
 
-func formatKeySortingType(value KeySortingType) string {
-	switch value {
-	case KeySortingType_NATURAL:
-		return "natural"
-	case KeySortingType_HIERARCHICAL:
-		return "hierarchical"
-	default:
-		return ""
-	}
-}
-
-func ParseShardStatus(value ShardStatus) ShardStatus {
-	switch value {
-	case ShardStatusSteadyState:
-		return ShardStatusSteadyState
-	case ShardStatusElection:
-		return ShardStatusElection
-	case ShardStatusDeleting:
-		return ShardStatusDeleting
-	default:
-		return ShardStatusUnknown
-	}
-}
-
 func (sm *ShardMetadata) GetStatusOrDefault() ShardStatus {
-	if sm == nil {
-		return ShardStatusUnknown
+	status := sm.GetStatus()
+	if _, known := ShardStatus_name[int32(status)]; !known {
+		return ShardStatus_ShardStatusUnknown
 	}
-	return ParseShardStatus(sm.GetStatus())
+	return status
 }
