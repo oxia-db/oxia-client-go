@@ -19,7 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 func TestToShard(t *testing.T) {

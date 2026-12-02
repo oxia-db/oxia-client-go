@@ -26,7 +26,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
-	"github.com/oxia-db/oxia/common/auth"
+	"github.com/oxia-db/oxia-client-go/auth"
 )
 
 func TestWithDialResolver(t *testing.T) {

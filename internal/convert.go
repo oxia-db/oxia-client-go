@@ -17,7 +17,7 @@ package internal
 import (
 	"fmt"
 
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 func toShard(assignment *proto.ShardAssignment) (Shard, error) {

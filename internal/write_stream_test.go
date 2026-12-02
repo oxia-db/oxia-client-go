@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 // testWriteStream counts the requests sent on it. It answers each one with an

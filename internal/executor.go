@@ -17,7 +17,7 @@ package internal
 import (
 	"context"
 
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 type Executor interface {

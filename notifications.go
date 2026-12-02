@@ -26,13 +26,13 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 
-	"github.com/oxia-db/oxia/common/concurrent"
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/process"
-	time2 "github.com/oxia-db/oxia/common/time"
+	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/common/process"
+	time2 "github.com/oxia-db/oxia-client-go/internal/common/time"
 
 	"github.com/oxia-db/oxia-client-go/internal"
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 // errShardSplit ends the subscription to a shard that was split: the

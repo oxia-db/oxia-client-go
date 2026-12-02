@@ -21,9 +21,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/oxia-db/oxia/common/concurrent"
-	"github.com/oxia-db/oxia/common/process"
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
+	"github.com/oxia-db/oxia-client-go/internal/common/process"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 type streamWrapper struct {

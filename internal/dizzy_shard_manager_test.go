@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/oxia-db/oxia/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 )
 
 // Every request goes to the lookup address, whatever the shard leader.

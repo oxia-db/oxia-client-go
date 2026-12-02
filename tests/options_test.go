@@ -49,6 +49,14 @@ func TestClientWithDizzyShardManager(t *testing.T) {
 	assert.Equal(t, []byte("value"), value)
 }
 
+func TestClientNamespaceNotFound(t *testing.T) {
+	server, err := newStandalone(t, newConfig())
+	require.NoError(t, err)
+
+	_, err = oxia.NewSyncClient(server.ServiceAddr(), oxia.WithNamespace("missing"))
+	assert.ErrorIs(t, err, oxia.ErrNamespaceNotFound)
+}
+
 type staticResolver struct {
 	address string
 }

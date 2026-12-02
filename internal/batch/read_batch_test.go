@@ -25,10 +25,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.opentelemetry.io/otel/metric/noop"
 
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 func TestReadBatchAdd(t *testing.T) {

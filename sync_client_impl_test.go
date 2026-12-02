@@ -28,9 +28,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/model"
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 // neverCompleteAsyncClient never completes the operations. GetNotifications

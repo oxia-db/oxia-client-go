@@ -26,9 +26,9 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	"go.uber.org/multierr"
 
-	"github.com/oxia-db/oxia/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 
-	"github.com/oxia-db/oxia/common/auth"
+	"github.com/oxia-db/oxia-client-go/auth"
 )
 
 const (

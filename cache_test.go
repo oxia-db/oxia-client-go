@@ -28,7 +28,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/oxia-db/oxia/common/failpoint"
+	"github.com/oxia-db/oxia-client-go/internal/common/failpoint"
 )
 
 // Serves the records from memory. The gets and the puts fail with getErr and

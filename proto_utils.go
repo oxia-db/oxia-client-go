@@ -14,7 +14,7 @@
 
 package oxia
 
-import "github.com/oxia-db/oxia/common/proto"
+import "github.com/oxia-db/oxia-client-go/proto"
 
 func toPutResult(originalKey string, r *proto.PutResponse) PutResult {
 	if err := toError(r.Status); err != nil {

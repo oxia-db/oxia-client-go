@@ -27,7 +27,7 @@ import (
 	"github.com/oxia-db/testcontainers/testcontainers-go/pkg/oxia"
 	"github.com/testcontainers/testcontainers-go"
 
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 const defaultImage = "oxia/oxia:0.18.0"
