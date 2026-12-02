@@ -389,3 +389,30 @@ func TestCache_DeleteRange(t *testing.T) {
 	assert.NoError(t, client.Close())
 	assert.NoError(t, otherClient.Close())
 }
+
+func TestCache_ReadModifyUpdateCreatesTheRecord(t *testing.T) {
+	server, err := newStandalone(t, newConfig())
+	assert.NoError(t, err)
+	client, err := oxia.NewSyncClient(server.ServiceAddr())
+	assert.NoError(t, err)
+	defer func() { assert.NoError(t, client.Close()) }()
+	cache, err := oxia.NewCache[int](client, json.Marshal, json.Unmarshal)
+	assert.NoError(t, err)
+
+	for expected := 1; expected <= 2; expected++ {
+		attempts := 0
+		assert.NoError(t, cache.ReadModifyUpdate(t.Context(), "/key", func(v oxia.Optional[int]) (int, error) {
+			attempts++
+			if attempts == 1 && v.Empty() {
+				// Another client creates the record first
+				_, _, err := client.Put(t.Context(), "/key", []byte("0"))
+				assert.NoError(t, err)
+				return 100, nil
+			}
+			return v.MustGet() + 1, nil
+		}))
+		value, _, err := cache.Get(t.Context(), "/key")
+		assert.NoError(t, err)
+		assert.Equal(t, expected, value)
+	}
+}
