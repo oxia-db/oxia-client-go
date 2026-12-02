@@ -16,15 +16,6 @@ package oxia
 
 import "github.com/oxia-db/oxia-client-go/internal/client"
 
-// SplitShardResult is the result of [AdminClient].SplitShard.
-//
-//	SplitShardResult struct {
-//		LeftChildShardId  int64
-//		RightChildShardId int64
-//		Error             error
-//	}
-type SplitShardResult = client.SplitShardResult
-
 // ModifyFunc is the transformation function to apply on ReadModifyUpdate.
 type ModifyFunc[Value any] = client.ModifyFunc[Value]
 

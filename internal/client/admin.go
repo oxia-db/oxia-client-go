@@ -19,7 +19,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/cenkalti/backoff/v4"
 	"google.golang.org/grpc/codes"
@@ -31,42 +30,24 @@ import (
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
-type AdminClient interface {
-	io.Closer
-
-	ListDataServers(ctx context.Context) ([]*proto.DataServerView, error)
-	GetDataServer(ctx context.Context, dataServer string) (*proto.DataServerView, error)
-	CreateDataServer(ctx context.Context, dataServer *proto.DataServer) (*proto.DataServer, error)
-	PatchDataServer(ctx context.Context, dataServer *proto.DataServer) (*proto.DataServer, error)
-	DeleteDataServer(ctx context.Context, dataServer string) (*proto.DataServer, error)
-	DrainedDataServer(ctx context.Context, dataServer string) error
-
-	CreateNamespace(ctx context.Context, namespace *proto.Namespace) (*proto.Namespace, error)
-	PatchNamespace(ctx context.Context, namespace *proto.Namespace) (*proto.Namespace, error)
-	DeleteNamespace(ctx context.Context, namespace string) (*proto.Namespace, error)
-	ListNamespaces(ctx context.Context) ([]*proto.NamespaceView, error)
-	GetNamespace(ctx context.Context, namespace string) (*proto.NamespaceView, error)
-
-	SplitShard(ctx context.Context, namespace string, shardId int64, splitPoint *uint32) *SplitShardResult
+// AdminErrors are the errors that the operations of an AdminClient fail with:
+// they wrap the error of the server, and match one of these.
+type AdminErrors struct {
+	Unauthorized    error
+	Unauthenticated error
+	Unknown         error
 }
-
-type SplitShardResult struct {
-	LeftChildShardId  int64
-	RightChildShardId int64
-	Error             error
-}
-
-var _ AdminClient = (*adminClientImpl)(nil)
 
 const errUnableToConnectToAdminServer = "unable to connect to admin server"
 
-type adminClientImpl struct {
+type AdminClient struct {
 	adminAddr string
 
 	clientPool rpc.ClientPool
+	errors     AdminErrors
 }
 
-func (admin *adminClientImpl) ListDataServers(ctx context.Context) ([]*proto.DataServerView, error) {
+func (admin *AdminClient) ListDataServers(ctx context.Context) ([]*proto.DataServerView, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.ListDataServersResponse, error) {
 		return client.ListDataServers(ctx, &proto.ListDataServersRequest{})
 	})
@@ -76,7 +57,7 @@ func (admin *adminClientImpl) ListDataServers(ctx context.Context) ([]*proto.Dat
 	return response.DataServers, nil
 }
 
-func (admin *adminClientImpl) GetDataServer(ctx context.Context, dataServer string) (*proto.DataServerView, error) {
+func (admin *AdminClient) GetDataServer(ctx context.Context, dataServer string) (*proto.DataServerView, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.GetDataServerResponse, error) {
 		return client.GetDataServer(ctx, &proto.GetDataServerRequest{DataServer: dataServer})
 	})
@@ -86,7 +67,7 @@ func (admin *adminClientImpl) GetDataServer(ctx context.Context, dataServer stri
 	return response.DataServer, nil
 }
 
-func (admin *adminClientImpl) CreateDataServer(ctx context.Context, dataServer *proto.DataServer) (*proto.DataServer, error) {
+func (admin *AdminClient) CreateDataServer(ctx context.Context, dataServer *proto.DataServer) (*proto.DataServer, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.CreateDataServerResponse, error) {
 		return client.CreateDataServer(ctx, &proto.CreateDataServerRequest{DataServer: dataServer})
 	})
@@ -96,7 +77,7 @@ func (admin *adminClientImpl) CreateDataServer(ctx context.Context, dataServer *
 	return response.DataServer, nil
 }
 
-func (admin *adminClientImpl) PatchDataServer(ctx context.Context, dataServer *proto.DataServer) (*proto.DataServer, error) {
+func (admin *AdminClient) PatchDataServer(ctx context.Context, dataServer *proto.DataServer) (*proto.DataServer, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.PatchDataServerResponse, error) {
 		return client.PatchDataServer(ctx, &proto.PatchDataServerRequest{
 			DataServer: dataServer,
@@ -108,7 +89,7 @@ func (admin *adminClientImpl) PatchDataServer(ctx context.Context, dataServer *p
 	return response.DataServer, nil
 }
 
-func (admin *adminClientImpl) DeleteDataServer(ctx context.Context, dataServer string) (*proto.DataServer, error) {
+func (admin *AdminClient) DeleteDataServer(ctx context.Context, dataServer string) (*proto.DataServer, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.DeleteDataServerResponse, error) {
 		return client.DeleteDataServer(ctx, &proto.DeleteDataServerRequest{
 			DataServer: dataServer,
@@ -120,7 +101,7 @@ func (admin *adminClientImpl) DeleteDataServer(ctx context.Context, dataServer s
 	return response.DataServer, nil
 }
 
-func (admin *adminClientImpl) DrainedDataServer(ctx context.Context, dataServer string) error {
+func (admin *AdminClient) DrainedDataServer(ctx context.Context, dataServer string) error {
 	_, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.DrainedDataServerResponse, error) {
 		return client.DrainedDataServer(ctx, &proto.DrainedDataServerRequest{
 			DataServer: dataServer,
@@ -129,11 +110,11 @@ func (admin *adminClientImpl) DrainedDataServer(ctx context.Context, dataServer 
 	return err
 }
 
-func (admin *adminClientImpl) Close() error {
+func (admin *AdminClient) Close() error {
 	return admin.clientPool.Close()
 }
 
-func (admin *adminClientImpl) CreateNamespace(ctx context.Context, namespace *proto.Namespace) (*proto.Namespace, error) {
+func (admin *AdminClient) CreateNamespace(ctx context.Context, namespace *proto.Namespace) (*proto.Namespace, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.CreateNamespaceResponse, error) {
 		return client.CreateNamespace(ctx, &proto.CreateNamespaceRequest{
 			Namespace: namespace,
@@ -145,7 +126,7 @@ func (admin *adminClientImpl) CreateNamespace(ctx context.Context, namespace *pr
 	return response.Namespace, nil
 }
 
-func (admin *adminClientImpl) PatchNamespace(ctx context.Context, namespace *proto.Namespace) (*proto.Namespace, error) {
+func (admin *AdminClient) PatchNamespace(ctx context.Context, namespace *proto.Namespace) (*proto.Namespace, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.PatchNamespaceResponse, error) {
 		return client.PatchNamespace(ctx, &proto.PatchNamespaceRequest{
 			Namespace: namespace,
@@ -157,7 +138,7 @@ func (admin *adminClientImpl) PatchNamespace(ctx context.Context, namespace *pro
 	return response.Namespace, nil
 }
 
-func (admin *adminClientImpl) DeleteNamespace(ctx context.Context, namespace string) (*proto.Namespace, error) {
+func (admin *AdminClient) DeleteNamespace(ctx context.Context, namespace string) (*proto.Namespace, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.DeleteNamespaceResponse, error) {
 		return client.DeleteNamespace(ctx, &proto.DeleteNamespaceRequest{
 			Namespace: namespace,
@@ -169,7 +150,7 @@ func (admin *adminClientImpl) DeleteNamespace(ctx context.Context, namespace str
 	return response.Namespace, nil
 }
 
-func (admin *adminClientImpl) ListNamespaces(ctx context.Context) ([]*proto.NamespaceView, error) {
+func (admin *AdminClient) ListNamespaces(ctx context.Context) ([]*proto.NamespaceView, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.ListNamespacesResponse, error) {
 		return client.ListNamespaces(ctx, &proto.ListNamespacesRequest{})
 	})
@@ -179,7 +160,7 @@ func (admin *adminClientImpl) ListNamespaces(ctx context.Context) ([]*proto.Name
 	return response.Namespaces, nil
 }
 
-func (admin *adminClientImpl) GetNamespace(ctx context.Context, namespace string) (*proto.NamespaceView, error) {
+func (admin *AdminClient) GetNamespace(ctx context.Context, namespace string) (*proto.NamespaceView, error) {
 	response, err := executeAdminRPCWithRedirect(ctx, admin, func(ctx context.Context, client proto.OxiaAdminClient) (*proto.GetNamespaceResponse, error) {
 		return client.GetNamespace(ctx, &proto.GetNamespaceRequest{Namespace: namespace})
 	})
@@ -189,7 +170,7 @@ func (admin *adminClientImpl) GetNamespace(ctx context.Context, namespace string
 	return response.Namespace, nil
 }
 
-func (admin *adminClientImpl) SplitShard(ctx context.Context, namespace string, shardId int64, splitPoint *uint32) *SplitShardResult {
+func (admin *AdminClient) SplitShard(ctx context.Context, namespace string, shardId int64, splitPoint *uint32) (leftChild int64, rightChild int64, err error) {
 	req := &proto.SplitShardRequest{
 		Namespace: namespace,
 		Shard:     shardId,
@@ -202,23 +183,20 @@ func (admin *adminClientImpl) SplitShard(ctx context.Context, namespace string, 
 		return client.SplitShard(ctx, req)
 	})
 	if err != nil {
-		return &SplitShardResult{Error: err}
+		return 0, 0, err
 	}
-	return &SplitShardResult{
-		LeftChildShardId:  response.LeftChildShard,
-		RightChildShardId: response.RightChildShard,
-	}
+	return response.LeftChildShard, response.RightChildShard, nil
 }
 
-func NewAdminClient(adminAddr string, tlsConf *tls.Config, authentication auth.Authentication) (AdminClient, error) {
-	c := rpc.NewClientPool(tlsConf, authentication)
-	return &adminClientImpl{
+func NewAdminClient(adminAddr string, tlsConf *tls.Config, authentication auth.Authentication, errs AdminErrors) *AdminClient {
+	return &AdminClient{
 		adminAddr:  adminAddr,
-		clientPool: c,
-	}, nil
+		clientPool: rpc.NewClientPool(tlsConf, authentication),
+		errors:     errs,
+	}
 }
 
-func executeAdminRPCWithRedirect[T any](ctx context.Context, admin *adminClientImpl, operation func(context.Context, proto.OxiaAdminClient) (T, error)) (T, error) {
+func executeAdminRPCWithRedirect[T any](ctx context.Context, admin *AdminClient, operation func(context.Context, proto.OxiaAdminClient) (T, error)) (T, error) {
 	var result T
 	target := admin.adminAddr
 
@@ -247,14 +225,8 @@ func executeAdminRPCWithRedirect[T any](ctx context.Context, admin *adminClientI
 
 		return backoff.Permanent(err)
 	}, backoff.WithContext(&backoff.ZeroBackOff{}, ctx))
-	return result, mapAdminError(err)
+	return result, admin.mapError(err)
 }
-
-var (
-	ErrUnauthorized    = errors.New("unauthorized")
-	ErrUnauthenticated = errors.New("unauthenticated")
-	ErrUnknown         = errors.New("unknown")
-)
 
 type adminError struct {
 	kind  error
@@ -286,17 +258,17 @@ func wrapAdminError(kind error, cause error) error {
 	}
 }
 
-func mapAdminError(err error) error {
+func (admin *AdminClient) mapError(err error) error {
 	if err == nil {
 		return nil
 	}
 
 	switch status.Code(err) {
 	case codes.PermissionDenied:
-		return wrapAdminError(ErrUnauthorized, err)
+		return wrapAdminError(admin.errors.Unauthorized, err)
 	case codes.Unauthenticated:
-		return wrapAdminError(ErrUnauthenticated, err)
+		return wrapAdminError(admin.errors.Unauthenticated, err)
 	default:
-		return wrapAdminError(ErrUnknown, err)
+		return wrapAdminError(admin.errors.Unknown, err)
 	}
 }

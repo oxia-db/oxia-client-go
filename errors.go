@@ -21,11 +21,11 @@ import (
 )
 
 var (
-	ErrUnauthorized = client.ErrUnauthorized
+	ErrUnauthorized = errors.New("unauthorized")
 
-	ErrUnauthenticated = client.ErrUnauthenticated
+	ErrUnauthenticated = errors.New("unauthenticated")
 
-	ErrUnknown = client.ErrUnknown
+	ErrUnknown = errors.New("unknown")
 )
 
 var (
