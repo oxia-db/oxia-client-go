@@ -15,14 +15,49 @@
 package client
 
 import (
+	"errors"
+
 	"google.golang.org/grpc/resolver"
 )
 
-// ServiceResolver resolves a service name to a set of network addresses, and
-// passes them to updater.
+// ServiceResolver resolves a service name to a set of network addresses.
+//
+// Resolve may be called multiple times with different endpoints and
+// concurrently. Implementations must be safe for concurrent use.
+// The caller owns the resolver's lifecycle.
 type ServiceResolver interface {
+	// Scheme returns the URI scheme handled by this resolver (e.g. "dns", "tls").
 	Scheme() string
-	Resolve(endpoint string, updater func(addresses []string) error)
+
+	// Resolve resolves the given endpoint and calls updater with the addresses.
+	// The updater must be called at least once, and again whenever addresses change.
+	// Resolve must return promptly; launch long-running work in a goroutine.
+	Resolve(endpoint string, updater AddressUpdater)
+}
+
+// AddressUpdater is a callback that the ServiceResolver uses to push
+// updated addresses to the underlying transport.
+//
+// If an error is returned, the resolver should try to resolve the
+// target again. The resolver should use a backoff timer to prevent
+// overloading the server with requests. If a resolver is certain that
+// reresolving will not change the result, e.g. because it is
+// a watch-based resolver, returned errors can be ignored.
+type AddressUpdater func(addresses []string) error
+
+// WithDialResolver configures the client to use a custom ServiceResolver
+// for discovering server addresses.
+func WithDialResolver(sr ServiceResolver) ClientOption {
+	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+		if sr == nil {
+			return options, errors.New("ServiceResolver must not be nil")
+		}
+		if sr.Scheme() == "" {
+			return options, errors.New("ServiceResolver.Scheme() must not be empty")
+		}
+		options.resolver = sr
+		return options, nil
+	})
 }
 
 // grpcResolverBuilder adapts a ServiceResolver to the gRPC

@@ -15,7 +15,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -41,18 +40,18 @@ func TestNotificationsClose(t *testing.T) {
 	count := 0
 	ctx, cancel := context.WithCancel(context.Background())
 
-	nm := &Notifications[*testNotification]{
+	nm := &notifications{
 		cancel: func() {
 			count++
 		},
 		ctxMultiplexChanClosed: ctx,
-		multiplexCh:            make(chan *testNotification, 100),
+		multiplexCh:            make(chan *Notification, 100),
 	}
-	nm.multiplexCh <- &testNotification{
-		key: "key1",
+	nm.multiplexCh <- &Notification{
+		Key: "key1",
 	}
-	nm.multiplexCh <- &testNotification{
-		key: "key2",
+	nm.multiplexCh <- &Notification{
+		Key: "key2",
 	}
 	close(nm.multiplexCh)
 
@@ -178,8 +177,8 @@ func TestNotificationsInitRetriesOnRetryableError(t *testing.T) {
 	provider.failures.Store(1)
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 
-	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
-		provider, shardManager, toTestNotification)
+	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+		provider, shardManager)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, provider.attempts.Load())
 	assert.NoError(t, nm.Close())
@@ -190,8 +189,8 @@ func TestNotificationsInitFailsOnNonRetryableError(t *testing.T) {
 	provider.failures.Store(1)
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 
-	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
-		provider, shardManager, toTestNotification)
+	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+		provider, shardManager)
 	require.Error(t, err)
 	assert.Nil(t, nm)
 	assert.EqualValues(t, 1, provider.attempts.Load())
@@ -209,13 +208,12 @@ func (b *notificationsTestBackOff) Reset() {
 }
 
 func newTestShardNotificationsManager(stream proto.OxiaClient_GetNotificationsClient) (
-	*shardNotificationsManager[*testNotification], *notificationsTestBackOff) {
+	*shardNotificationsManager, *notificationsTestBackOff) {
 	bo := &notificationsTestBackOff{BackOff: time2.NewBackOff(context.Background())}
-	return &shardNotificationsManager[*testNotification]{
+	return &shardNotificationsManager{
 		ctx: context.Background(),
-		nm: &Notifications[*testNotification]{
-			multiplexCh:  make(chan *testNotification, 100),
-			convert:      toTestNotification,
+		nm: &notifications{
+			multiplexCh:  make(chan *Notification, 100),
 			shardManager: &notificationsTestShardManager{},
 			rpcProvider:  &notificationsTestRpcProvider{stream: stream},
 		},
@@ -257,11 +255,11 @@ func TestNotificationsReceivedBatchLogsAtDebugLevel(t *testing.T) {
 		err:     constant.ErrResourceUnavailable,
 	})
 	snm.initialized = true
-	logs := &bytes.Buffer{}
-	snm.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logs := &debugLogs{}
+	snm.log = slog.New(logs)
 
 	assert.ErrorIs(t, snm.getNotifications(), constant.ErrResourceUnavailable)
-	assert.Contains(t, logs.String(), "Received batch notification")
+	assert.Contains(t, logs.messages(), "Received batch notification")
 }
 
 // notificationsTestServer serves the subscriptions of a client: it confirms
@@ -395,7 +393,7 @@ func (s *notificationsTestSubscription) send(offset int64, keys ...string) {
 	s.batches <- nb
 }
 
-func nextNotification(t *testing.T, nm *Notifications[*testNotification]) *testNotification {
+func nextNotification(t *testing.T, nm *notifications) *Notification {
 	t.Helper()
 	select {
 	case n := <-nm.Ch():
@@ -411,15 +409,15 @@ func TestNotificationsFollowSplit(t *testing.T) {
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 	server := newNotificationsTestServer()
 	server.confirmAt(0, 10)
-	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
-		server, shardManager, toTestNotification)
+	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+		server, shardManager)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, nm.Close()) }()
 
 	parent := server.nextSubscription(t)
 	assert.Nil(t, parent.request.StartOffsetExclusive)
 	parent.send(11, "a")
-	assert.Equal(t, "a", nextNotification(t, nm).key)
+	assert.Equal(t, "a", nextNotification(t, nm).Key)
 
 	// The parent keeps its stream open after the split: the subscription
 	// cancels it, and subscribes to the children from the last batch it
@@ -440,7 +438,7 @@ func TestNotificationsFollowSplit(t *testing.T) {
 
 	children[1].send(12, "b")
 	children[2].send(13, "c")
-	keys := []string{nextNotification(t, nm).key, nextNotification(t, nm).key}
+	keys := []string{nextNotification(t, nm).Key, nextNotification(t, nm).Key}
 	assert.ElementsMatch(t, []string{"b", "c"}, keys)
 
 	// A child split in turn hands over its subscription the same way
@@ -461,13 +459,13 @@ func TestNotificationsFollowSplitBeforeInitialized(t *testing.T) {
 	server.leaveUnconfirmed(2)
 
 	type result struct {
-		nm  *Notifications[*testNotification]
+		nm  *notifications
 		err error
 	}
 	created := make(chan result, 1)
 	go func() {
-		nm, err := newNotifications(context.Background(), Options{RequestTimeout: 30 * time.Second},
-			server, shardManager, toTestNotification)
+		nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 30 * time.Second},
+			server, shardManager)
 		created <- result{nm, err}
 	}()
 	assert.Eventually(t, func() bool { return server.attemptsOn(0) > 0 }, 10*time.Second, 10*time.Millisecond)
@@ -503,21 +501,21 @@ func TestNotificationsFollowSplitBeforeInitialized(t *testing.T) {
 	defer func() { assert.NoError(t, res.nm.Close()) }()
 
 	children[1].send(1, "a")
-	assert.Equal(t, "a", nextNotification(t, res.nm).key)
+	assert.Equal(t, "a", nextNotification(t, res.nm).Key)
 }
 
 func TestNotificationsMissed(t *testing.T) {
 	shardManager := &notificationsTestShardManager{shards: []int64{0}}
 	server := newNotificationsTestServer()
 	server.confirmAt(0, 10)
-	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
-		server, shardManager, toTestNotification)
+	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+		server, shardManager)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, nm.Close()) }()
 
 	subscription := server.nextSubscription(t)
 	subscription.send(11, "a")
-	assert.Equal(t, "a", nextNotification(t, nm).key)
+	assert.Equal(t, "a", nextNotification(t, nm).Key)
 
 	// The subscription starts again after the last batch it received, but the
 	// retention deleted the batches up to offset 20: the server confirms it
@@ -529,11 +527,12 @@ func TestNotificationsMissed(t *testing.T) {
 		assert.EqualValues(t, 11, *subscription.request.StartOffsetExclusive)
 	}
 	missed := nextNotification(t, nm)
-	assert.Empty(t, missed.key)
-	assert.Nil(t, missed.notification)
+	assert.Equal(t, NotificationsMissed, missed.Type)
+	assert.Empty(t, missed.Key)
+	assert.EqualValues(t, -1, missed.VersionId)
 
 	subscription.send(21, "b")
-	assert.Equal(t, "b", nextNotification(t, nm).key)
+	assert.Equal(t, "b", nextNotification(t, nm).Key)
 
 	// Confirmed where it starts, a subscription missed nothing
 	subscription.errs <- constant.ErrResourceUnavailable
@@ -542,7 +541,7 @@ func TestNotificationsMissed(t *testing.T) {
 		assert.EqualValues(t, 21, *subscription.request.StartOffsetExclusive)
 	}
 	subscription.send(22, "c")
-	assert.Equal(t, "c", nextNotification(t, nm).key)
+	assert.Equal(t, "c", nextNotification(t, nm).Key)
 }
 
 // A server of v0.16 doesn't confirm a resumed subscription: its first batch is
@@ -553,14 +552,14 @@ func TestNotificationsResumedWithoutConfirmation(t *testing.T) {
 	server := newNotificationsTestServer()
 	server.onlyNewConfirmed = true
 	server.confirmAt(0, 10)
-	nm, err := newNotifications(context.Background(), Options{RequestTimeout: 10 * time.Second},
-		server, shardManager, toTestNotification)
+	nm, err := newNotifications(context.Background(), clientOptions{requestTimeout: 10 * time.Second},
+		server, shardManager)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, nm.Close()) }()
 
 	subscription := server.nextSubscription(t)
 	subscription.send(11, "a")
-	assert.Equal(t, "a", nextNotification(t, nm).key)
+	assert.Equal(t, "a", nextNotification(t, nm).Key)
 
 	subscription.errs <- constant.ErrResourceUnavailable
 	subscription = server.nextSubscription(t)
@@ -571,7 +570,7 @@ func TestNotificationsResumedWithoutConfirmation(t *testing.T) {
 	// its batch is empty
 	subscription.send(15)
 	subscription.send(16, "b")
-	assert.Equal(t, "b", nextNotification(t, nm).key)
+	assert.Equal(t, "b", nextNotification(t, nm).Key)
 }
 
 // A shard that is split after the subscription was closed is not followed.
@@ -638,7 +637,7 @@ func TestNotificationsDeliverEndsWhenClosed(t *testing.T) {
 			})
 			snm.initialized = true
 			snm.lastOffsetReceived = test.lastOffset
-			snm.nm.multiplexCh = make(chan *testNotification)
+			snm.nm.multiplexCh = make(chan *Notification)
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			snm.ctx = ctx
@@ -649,17 +648,16 @@ func TestNotificationsDeliverEndsWhenClosed(t *testing.T) {
 	}
 }
 
-type testNotification struct {
-	key          string
-	notification *proto.Notification
-}
-
-func toTestNotification(key string, notification *proto.Notification) *testNotification {
-	return &testNotification{key, notification}
-}
-
-func TestDeliverPanicsOnUnknownNotificationType(t *testing.T) {
+func TestConvertNotificationType(t *testing.T) {
+	for protoType, expected := range map[proto.NotificationType]NotificationType{
+		proto.NotificationType_KEY_CREATED:       KeyCreated,
+		proto.NotificationType_KEY_MODIFIED:      KeyModified,
+		proto.NotificationType_KEY_DELETED:       KeyDeleted,
+		proto.NotificationType_KEY_RANGE_DELETED: KeyRangeRangeDeleted,
+	} {
+		assert.Equal(t, expected, convertNotificationType(protoType))
+	}
 	assert.PanicsWithValue(t, "Invalid notification type", func() {
-		_ = (&shardNotificationsManager[string]{}).deliver("a", &proto.Notification{Type: 100})
+		convertNotificationType(proto.NotificationType(100))
 	})
 }

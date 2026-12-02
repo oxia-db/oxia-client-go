@@ -14,87 +14,86 @@
 
 package oxia
 
-import (
-	"errors"
-
-	pkgerrors "github.com/pkg/errors"
-
-	"github.com/oxia-db/oxia-client-go/internal/batch"
-	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
-	"github.com/oxia-db/oxia-client-go/internal/common/constant"
-)
+import "github.com/oxia-db/oxia-client-go/internal/client"
 
 var (
-	ErrUnauthorized = errors.New("unauthorized")
+	ErrUnauthorized = client.ErrUnauthorized
 
-	ErrUnauthenticated = errors.New("unauthenticated")
+	ErrUnauthenticated = client.ErrUnauthenticated
 
-	ErrUnknown = errors.New("unknown")
+	ErrUnknown = client.ErrUnknown
 )
 
 var (
 	// ErrKeyNotFound A record associated with the specified key was not found.
-	ErrKeyNotFound = errors.New("key not found")
+	ErrKeyNotFound = client.ErrKeyNotFound
 	// ErrUnexpectedVersionId The expected version id passed as a condition does not match
 	// the current version id of the stored record.
-	ErrUnexpectedVersionId = errors.New("unexpected version id")
+	ErrUnexpectedVersionId = client.ErrUnexpectedVersionId
 
-	ErrInvalidOptions = errors.New("invalid options")
+	ErrInvalidOptions = client.ErrInvalidOptions
 	// ErrRequestTooLarge is returned when a request is larger than the maximum batch size.
-	ErrRequestTooLarge = batch.ErrRequestTooLarge
+	ErrRequestTooLarge = client.ErrRequestTooLarge
 	// ErrUnknownStatus Unknown error.
-	ErrUnknownStatus = errors.New("unknown status")
+	ErrUnknownStatus = client.ErrUnknownStatus
 	// ErrEndInclusiveUnsupported A List or a RangeScan with [EndInclusive] went
 	// to a shard whose leader excluded the end of the range: its server is
 	// older, or not all the servers of the shard support it yet.
-	ErrEndInclusiveUnsupported = errors.New("the shard does not support an inclusive end of range")
+	ErrEndInclusiveUnsupported = client.ErrEndInclusiveUnsupported
 )
 
 // Errors that the servers return to the operations of the clients. Match them
 // with [errors.Is].
 var (
 	// ErrAborted is returned when the server aborted the operation.
-	ErrAborted = constant.ErrAborted
+	ErrAborted = client.ErrAborted
 	// ErrInvalidSessionTimeout is returned when the server refuses the session
 	// timeout of the client.
-	ErrInvalidSessionTimeout = constant.ErrInvalidSessionTimeout
+	ErrInvalidSessionTimeout = client.ErrInvalidSessionTimeout
 	// ErrSessionNotFound is returned when the session of the client expired.
-	ErrSessionNotFound = constant.ErrSessionNotFound
+	ErrSessionNotFound = client.ErrSessionNotFound
 	// ErrNamespaceNotFound is returned when the namespace doesn't exist.
-	ErrNamespaceNotFound = constant.ErrNamespaceNotFound
+	ErrNamespaceNotFound = client.ErrNamespaceNotFound
 	// ErrShardNotFound is returned when the server doesn't have the shard.
-	ErrShardNotFound = constant.ErrShardNotFound
+	ErrShardNotFound = client.ErrShardNotFound
 	// ErrNotificationsNotEnabled is returned when the notifications are
 	// disabled on the namespace.
-	ErrNotificationsNotEnabled = constant.ErrNotificationsNotEnabled
+	ErrNotificationsNotEnabled = client.ErrNotificationsNotEnabled
 	// ErrNodeIsNotLeader is returned when the server isn't the leader of the
 	// shard.
-	ErrNodeIsNotLeader = constant.ErrNodeIsNotLeader
+	ErrNodeIsNotLeader = client.ErrNodeIsNotLeader
 	// ErrNotInitialized is returned when the server isn't initialized yet.
-	ErrNotInitialized = constant.ErrNotInitialized
+	ErrNotInitialized = client.ErrNotInitialized
 	// ErrResourceConflict is returned when the operation conflicts with the
 	// current state of the resource.
-	ErrResourceConflict = constant.ErrResourceConflict
+	ErrResourceConflict = client.ErrResourceConflict
 	// ErrResourceUnavailable is returned when the resource can't be used at
 	// the moment.
-	ErrResourceUnavailable = constant.ErrResourceUnavailable
+	ErrResourceUnavailable = client.ErrResourceUnavailable
 )
 
 // ErrShuttingDown is returned by the operations that are still pending when the
 // client is closed.
 var (
-	ErrShuttingDown = commonbatch.ErrShuttingDown
+	ErrShuttingDown = client.ErrShuttingDown
 )
 
-// Errors of the options of a client that are not valid.
 var (
-	ErrInvalidOptionBatchLinger         = pkgerrors.New("BatchLinger must be greater than or equal to zero")
-	ErrInvalidOptionMaxRequestsPerBatch = pkgerrors.New("MaxRequestsPerBatch must be greater than zero")
-	ErrInvalidOptionMaxBatchSize        = pkgerrors.New("MaxBatchSize must be greater than zero")
-	ErrInvalidOptionRequestTimeout      = pkgerrors.New("RequestTimeout must be greater than zero")
-	ErrInvalidOptionSessionTimeout      = pkgerrors.New("SessionTimeout must be greater than zero")
-	ErrInvalidOptionIdentity            = pkgerrors.New("Identity must be non-empty")
-	ErrInvalidOptionNamespace           = pkgerrors.New("Namespace cannot be empty")
-	ErrInvalidOptionTLS                 = pkgerrors.New("Tls cannot be empty")
-	ErrInvalidOptionAuthentication      = pkgerrors.New("Authentication cannot be empty")
+	ErrInvalidOptionBatchLinger = client.ErrInvalidOptionBatchLinger
+
+	ErrInvalidOptionMaxRequestsPerBatch = client.ErrInvalidOptionMaxRequestsPerBatch
+
+	ErrInvalidOptionMaxBatchSize = client.ErrInvalidOptionMaxBatchSize
+
+	ErrInvalidOptionRequestTimeout = client.ErrInvalidOptionRequestTimeout
+
+	ErrInvalidOptionSessionTimeout = client.ErrInvalidOptionSessionTimeout
+
+	ErrInvalidOptionIdentity = client.ErrInvalidOptionIdentity
+
+	ErrInvalidOptionNamespace = client.ErrInvalidOptionNamespace
+
+	ErrInvalidOptionTLS = client.ErrInvalidOptionTLS
+
+	ErrInvalidOptionAuthentication = client.ErrInvalidOptionAuthentication
 )

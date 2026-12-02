@@ -18,9 +18,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/pkg/errors"
-
-	"github.com/oxia-db/oxia-client-go/internal/cache"
+	"github.com/oxia-db/oxia-client-go/internal/client"
 )
 
 // Cache provides a view of the data stored in Oxia that is locally cached.
@@ -64,71 +62,8 @@ type Cache[Value any] interface {
 	Get(ctx context.Context, key string) (Value, Version, error)
 }
 
-// ModifyFunc is the transformation function to apply on ReadModifyUpdate.
-type ModifyFunc[Value any] func(v Optional[Value]) (Value, error)
-
-// SerializeFunc is the serialization function. eg: [json.Marshall].
-type SerializeFunc func(value any) ([]byte, error)
-
-// DeserializeFunc is the deserialization function. eg: [json.Unmarshall].
-type DeserializeFunc func(data []byte, value any) error
-
-// Optional represents a wrapper for some value that can be present or not.
-type Optional[T any] interface {
-	// Present is true if the optional value is set
-	Present() bool
-
-	// Empty is true if the optional value is not set
-	Empty() bool
-
-	// Get the value and test if it was present
-	Get() (value T, ok bool)
-
-	// MustGet get the value and panic if it's not present
-	MustGet() T
-}
-
 // NewCache creates a new cache object for a specific type
 // Uses the `serializeFunc` and `deserializeFunc` for SerDe.
 func NewCache[T any](syncClient SyncClient, serializeFunc SerializeFunc, deserializeFunc DeserializeFunc) (Cache[T], error) {
-	c, ok := syncClient.(*syncClientImpl)
-	if !ok {
-		return nil, errors.New("Invalid client implementation")
-	}
-
-	cm, err := c.getCacheManager()
-	if err != nil {
-		return nil, err
-	}
-
-	api := cache.API[T, Version, PutOption, DeleteOption, Optional[T]]{
-		Put:    c.Put,
-		Delete: c.Delete,
-		Get: func(ctx context.Context, key string) ([]byte, Version, error) {
-			_, data, version, err := c.Get(ctx, key)
-			return data, version, err
-		},
-		ExpectedVersion: func(existing *Version) PutOption {
-			if existing == nil {
-				return ExpectedRecordNotExists()
-			}
-			return ExpectedVersionId(existing.VersionId)
-		},
-		ToOptional:             func(v *cache.Optional[T]) Optional[T] { return v },
-		ErrKeyNotFound:         ErrKeyNotFound,
-		ErrUnexpectedVersionId: ErrUnexpectedVersionId,
-	}
-	return cache.New(cm, api, serializeFunc, deserializeFunc,
-		func(impl *cache.Cache[T, Version, PutOption, DeleteOption, Optional[T], ModifyFunc[T]]) Cache[T] {
-			return impl
-		})
-}
-
-func toCacheEvent(n *Notification) cache.Event {
-	return cache.Event{
-		Type:      n.Type,
-		Key:       n.Key,
-		VersionId: n.VersionId,
-		All:       n.Type == KeyRangeRangeDeleted || n.Type == NotificationsMissed,
-	}
+	return client.NewCache[T](syncClient, serializeFunc, deserializeFunc)
 }
