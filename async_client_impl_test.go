@@ -825,3 +825,8 @@ func endInclusiveTests() []endInclusiveTest {
 		}, []string{"a", "c"}, nil},
 	}
 }
+
+func TestNewAsyncClientServerUnavailable(t *testing.T) {
+	_, err := NewAsyncClient("localhost:1", WithRequestTimeout(time.Second))
+	assert.Error(t, err)
+}

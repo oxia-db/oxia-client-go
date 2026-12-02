@@ -379,3 +379,8 @@ func assertCancellable(t *testing.T, operationFunc func(context.Context) error) 
 
 	assert.ErrorIs(t, <-errCh, context.Canceled)
 }
+
+func TestNewSyncClientInvalidOption(t *testing.T) {
+	_, err := NewSyncClient("localhost:6648", WithIdentity(""))
+	assert.ErrorIs(t, err, ErrInvalidOptionIdentity)
+}
