@@ -18,8 +18,8 @@ import (
 	"context"
 	"time"
 
-	batch2 "github.com/oxia-db/oxia-client-go/batch"
 	"github.com/oxia-db/oxia-client-go/internal"
+	batch2 "github.com/oxia-db/oxia-client-go/internal/common/batch"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
 )

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package sequence
 
 import (
 	"context"
@@ -37,7 +37,7 @@ import (
 // accepted.
 const sequenceUpdatesAcceptedAfter = 1 * time.Second
 
-type sequenceUpdates struct {
+type updates struct {
 	prefixKey    string
 	partitionKey string
 	ch           chan string
@@ -49,14 +49,16 @@ type sequenceUpdates struct {
 	log     *slog.Logger
 }
 
-func newSequenceUpdates(ctx context.Context, clientCtx context.Context, prefixKey string, partitionKey string,
+// NewUpdates subscribes to the updates of the sequence keys with a prefix. The
+// channel is closed once ctx or clientCtx is done.
+func NewUpdates(ctx context.Context, clientCtx context.Context, prefixKey string, partitionKey string,
 	rpcProvider internal.RpcProvider, shardManager internal.ShardManager) <-chan string {
 	// The subscription ends when either the caller's context is done or the
 	// client is closed
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(clientCtx, cancel)
 
-	su := &sequenceUpdates{
+	su := &updates{
 		prefixKey:    prefixKey,
 		partitionKey: partitionKey,
 		ch:           make(chan string),
@@ -86,7 +88,7 @@ func newSequenceUpdates(ctx context.Context, clientCtx context.Context, prefixKe
 	return su.ch
 }
 
-func (su *sequenceUpdates) getSequenceUpdatesWithRetries() { //nolint:revive
+func (su *updates) getSequenceUpdatesWithRetries() { //nolint:revive
 	_ = backoff.RetryNotify(su.getSequenceUpdates,
 		su.backoff, func(err error, duration time.Duration) {
 			// The stream fails with Canceled when the client connection is
@@ -104,11 +106,11 @@ func (su *sequenceUpdates) getSequenceUpdatesWithRetries() { //nolint:revive
 	close(su.ch)
 }
 
-func (su *sequenceUpdates) getSequenceUpdates() error {
+func (su *updates) getSequenceUpdates() error {
 	shard := su.shardManager.Get(su.partitionKey)
 	leader := su.shardManager.Leader(shard)
 
-	updates, err := su.rpcProvider.GetSequenceUpdates(su.ctx, leader, &proto.GetSequenceUpdatesRequest{
+	stream, err := su.rpcProvider.GetSequenceUpdates(su.ctx, leader, &proto.GetSequenceUpdatesRequest{
 		Shard: shard,
 		Key:   su.prefixKey,
 	})
@@ -121,7 +123,7 @@ func (su *sequenceUpdates) getSequenceUpdates() error {
 
 	openedAt := time.Now()
 	for {
-		res, err2 := updates.Recv()
+		res, err2 := stream.Recv()
 		if err2 != nil {
 			// The stream gets created even if the server rejects the
 			// subscription. Reset the backoff only when an accepted one fails

@@ -22,7 +22,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oxia-db/oxia-client-go/batch"
+	"github.com/oxia-db/oxia-client-go/internal/common/batch"
 
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"

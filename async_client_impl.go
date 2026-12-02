@@ -15,7 +15,6 @@
 package oxia
 
 import (
-	"container/heap"
 	"context"
 	"fmt"
 	"sync"
@@ -25,14 +24,17 @@ import (
 	"go.uber.org/multierr"
 	"google.golang.org/grpc"
 
-	commonbatch "github.com/oxia-db/oxia-client-go/batch"
+	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
 	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
 
 	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/batch"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
+	"github.com/oxia-db/oxia-client-go/internal/rangescan"
+	"github.com/oxia-db/oxia-client-go/internal/sequence"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -418,14 +420,14 @@ func (c *clientImpl) doSingleShardGet(key string, opts *getOptions, ch chan GetR
 	})
 }
 
-func compareGetResponse(order keyOrder, a, b *proto.GetResponse) int {
+func compareGetResponse(order keyorder.Order, a, b *proto.GetResponse) int {
 	if a.SecondaryIndexKey != nil && b.SecondaryIndexKey != nil {
-		c := order.compare(a.GetSecondaryIndexKey(), b.GetSecondaryIndexKey())
+		c := order.Compare(a.GetSecondaryIndexKey(), b.GetSecondaryIndexKey())
 		if c != 0 {
 			return c
 		}
 	}
-	return order.compare(a.GetKey(), b.GetKey())
+	return order.Compare(a.GetKey(), b.GetKey())
 }
 
 func validateComparisonType(c proto.KeyComparisonType) error {
@@ -445,7 +447,7 @@ var keyNotFound = &proto.GetResponse{
 	Status: proto.Status_KEY_NOT_FOUND,
 }
 
-func selectResponse(kc proto.KeyComparisonType, order keyOrder, selected *proto.GetResponse,
+func selectResponse(kc proto.KeyComparisonType, order keyorder.Order, selected *proto.GetResponse,
 	response *proto.GetResponse) *proto.GetResponse {
 	if response != nil && response.Status == proto.Status_OK {
 		switch kc {
@@ -496,7 +498,7 @@ func (c *clientImpl) doMultiShardGet(key string, options *getOptions, ch chan Ge
 // get: the first error wins and terminates the result channel, discarding the
 // remaining responses; otherwise the best response for the comparison type is
 // selected once every shard has responded.
-func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, order keyOrder, numShards int,
+func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, order keyorder.Order, numShards int,
 	ch chan GetResult) func(*proto.GetResponse, error) {
 	m := sync.Mutex{}
 	counter := numShards
@@ -661,24 +663,29 @@ func (c *clientImpl) RangeScan(ctx context.Context, minKeyInclusive string, maxK
 	} else {
 		// Do the list on all shards and aggregate the responses
 		shardIDs := c.shardManager.GetAll()
-		channels := make([]chan rangeScanResult, len(shardIDs))
+		channels := make([]chan rangescan.Result[GetResult], len(shardIDs))
 		scanCtx, cancel := context.WithCancel(ctx)
 
 		for i, shardId := range shardIDs {
 			shardIdPtr := shardId
-			ch := make(chan rangeScanResult)
+			ch := make(chan rangescan.Result[GetResult])
 			channels[i] = ch
 			go func() {
 				c.rangeScanFromShard(scanCtx, minKeyInclusive, maxKeyExclusive, opts, shardIdPtr,
 					func(result GetResult, secondaryIndexKey *string) {
-						ch <- rangeScanResult{result, secondaryIndexKey}
+						ch <- rangescan.Result[GetResult]{
+							Value:             result,
+							Key:               result.Key,
+							SecondaryIndexKey: secondaryIndexKey,
+							Err:               result.Err,
+						}
 					})
 				close(ch)
 			}()
 		}
 
 		go func() {
-			aggregateAndSortRangeScanAcrossShards(c.keyOrder(), channels, outCh)
+			rangescan.Merge(c.keyOrder(), channels, outCh)
 
 			// The merge stops at the first error: cancel the scans of the other
 			// shards, and drain the results they wait to send until they end
@@ -699,46 +706,7 @@ func (c *clientImpl) GetSequenceUpdates(ctx context.Context, prefixKey string, o
 		return nil, errors.Wrap(ErrInvalidOptions, "partitionKey is required")
 	}
 
-	return newSequenceUpdates(ctx, c.ctx, prefixKey, *opts.partitionKey, c.rpcProvider, c.shardManager), nil
-}
-
-// We do range scan on all the shards, and we need to always pick the lowest key
-// across all the shards. With an index, the shards return the records in the
-// order of their secondary keys, so we pick the lowest secondary key first.
-func aggregateAndSortRangeScanAcrossShards(order keyOrder, channels []chan rangeScanResult, outCh chan GetResult) {
-	h := &ResultHeap{order: order}
-	heap.Init(h)
-
-	// First make sure we have 1 key from each channel
-	for _, ch := range channels {
-		if r, ok := <-ch; ok {
-			heap.Push(h, newResultAndChannel(order, r, ch))
-		}
-	}
-
-	// Now that we have something from each channel, iterate by picking the
-	// result with the lowest key and then reading again from that same
-	// channel
-	for h.Len() > 0 {
-		r := h.results[0]
-
-		outCh <- r.gr
-
-		if r.gr.Err != nil {
-			close(outCh)
-			return
-		}
-
-		// read again from same channel
-		if next, ok := <-r.ch; ok {
-			h.results[0] = newResultAndChannel(order, next, r.ch)
-			heap.Fix(h, 0)
-		} else {
-			heap.Pop(h)
-		}
-	}
-
-	close(outCh)
+	return sequence.NewUpdates(ctx, c.ctx, prefixKey, *opts.partitionKey, c.rpcProvider, c.shardManager), nil
 }
 
 func (c *clientImpl) closeNotifications() error {
@@ -753,8 +721,8 @@ func (c *clientImpl) closeNotifications() error {
 	return err
 }
 
-func (c *clientImpl) keyOrder() keyOrder {
-	return newKeyOrder(c.shardManager.KeySorting())
+func (c *clientImpl) keyOrder() keyorder.Order {
+	return keyorder.New(c.shardManager.KeySorting())
 }
 
 func (c *clientImpl) getShardForKey(key string, options baseOptionsIf) int64 {

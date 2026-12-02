@@ -25,10 +25,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	commonbatch "github.com/oxia-db/oxia-client-go/batch"
 	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/batch"
+	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 	"github.com/oxia-db/oxia-client-go/internal/model"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
@@ -146,7 +147,7 @@ func TestGetCallbackDoesNotBlockWhenMultiShardResultIsAbandoned(t *testing.T) {
 // the counter sentinel negative, defeating the response-already-sent guard).
 func TestMultiShardGetCallback_ErrorsAfterFirstAreDiscarded(t *testing.T) {
 	ch := make(chan GetResult, 1)
-	callback := multiShardGetCallback("key-a", proto.KeyComparisonType_FLOOR, keyOrder{}, 3, ch)
+	callback := multiShardGetCallback("key-a", proto.KeyComparisonType_FLOOR, keyorder.Order{}, 3, ch)
 
 	callback(nil, errors.New("shard-0 failed"))
 	result := <-ch
@@ -164,7 +165,7 @@ func TestMultiShardGetCallback_ErrorsAfterFirstAreDiscarded(t *testing.T) {
 
 func TestMultiShardGetCallback_AllShardsRespond(t *testing.T) {
 	ch := make(chan GetResult, 1)
-	callback := multiShardGetCallback("key-a", proto.KeyComparisonType_FLOOR, keyOrder{}, 3, ch)
+	callback := multiShardGetCallback("key-a", proto.KeyComparisonType_FLOOR, keyorder.Order{}, 3, ch)
 
 	for i := 0; i < 3; i++ {
 		callback(&proto.GetResponse{Status: proto.Status_KEY_NOT_FOUND}, nil)
@@ -561,7 +562,7 @@ func TestAsyncClientGetFailsOnUnsupportedComparison(t *testing.T) {
 
 func TestSelectResponsePanicsOnUnknownComparison(t *testing.T) {
 	assert.PanicsWithValue(t, "unknown comparison type: 100", func() {
-		selectResponse(proto.KeyComparisonType(100), newKeyOrder(proto.KeySorting_KEY_SORTING_NATURAL),
+		selectResponse(proto.KeyComparisonType(100), keyorder.New(proto.KeySorting_KEY_SORTING_NATURAL),
 			keyNotFound, &proto.GetResponse{Status: proto.Status_OK})
 	})
 }

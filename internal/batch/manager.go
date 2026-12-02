@@ -20,7 +20,7 @@ import (
 
 	"go.uber.org/multierr"
 
-	"github.com/oxia-db/oxia-client-go/batch"
+	"github.com/oxia-db/oxia-client-go/internal/common/batch"
 )
 
 func NewManager(ctx context.Context, batcherFactory func(context.Context, *int64) batch.Batcher) *Manager {

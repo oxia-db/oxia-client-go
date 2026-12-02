@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package keyorder
 
 import (
 	"bytes"
@@ -21,43 +21,46 @@ import (
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
-// keyOrder is the order of the keys in the shards of a namespace. Each shard
+// Order is the order of the keys in the shards of a namespace. Each shard
 // returns the results of a read in this order, and the client picks or merges
 // the results of the shards in the same order.
-type keyOrder struct {
+type Order struct {
 	// The encoder of the keys in the shards, or nil for the order of the old
 	// storage format, compare.CompareWithSlash
 	encoder compare.Encoder
 }
 
-func newKeyOrder(keySorting proto.KeySorting) keyOrder {
+// New returns the order for the key sorting that the servers report.
+func New(keySorting proto.KeySorting) Order {
 	switch keySorting {
 	case proto.KeySorting_KEY_SORTING_NATURAL:
-		return keyOrder{encoder: compare.EncoderNatural}
+		return Order{encoder: compare.EncoderNatural}
 	case proto.KeySorting_KEY_SORTING_HIERARCHICAL:
-		return keyOrder{encoder: compare.EncoderHierarchical}
+		return Order{encoder: compare.EncoderHierarchical}
 	default:
 		// Older servers don't report the key sorting: keep the order that the
 		// client has always used
-		return keyOrder{}
+		return Order{}
 	}
 }
 
-// sortKey returns the form of a key that compareSortKeys orders.
-func (o keyOrder) sortKey(key string) []byte {
+// SortKey returns the form of a key that CompareSortKeys orders.
+func (o Order) SortKey(key string) []byte {
 	if o.encoder == nil {
 		return []byte(key)
 	}
 	return o.encoder.Encode(key)
 }
 
-func (o keyOrder) compareSortKeys(a, b []byte) int {
+// CompareSortKeys compares two keys returned by SortKey.
+func (o Order) CompareSortKeys(a, b []byte) int {
 	if o.encoder == nil {
 		return compare.CompareWithSlash(a, b)
 	}
 	return bytes.Compare(a, b)
 }
 
-func (o keyOrder) compare(a, b string) int {
-	return o.compareSortKeys(o.sortKey(a), o.sortKey(b))
+// Compare compares two keys.
+func (o Order) Compare(a, b string) int {
+	return o.CompareSortKeys(o.SortKey(a), o.SortKey(b))
 }

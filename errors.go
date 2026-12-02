@@ -14,7 +14,10 @@
 
 package oxia
 
-import "github.com/oxia-db/oxia-client-go/internal/common/constant"
+import (
+	commonbatch "github.com/oxia-db/oxia-client-go/internal/common/batch"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+)
 
 // Errors that the servers return to the operations of the clients. Match them
 // with [errors.Is].
@@ -45,3 +48,7 @@ var (
 	// the moment.
 	ErrResourceUnavailable = constant.ErrResourceUnavailable
 )
+
+// ErrShuttingDown is returned by the operations that are still pending when the
+// client is closed.
+var ErrShuttingDown = commonbatch.ErrShuttingDown
