@@ -130,6 +130,12 @@ func TestWithSessionKeepAliveTicker(t *testing.T) {
 	assert.Equal(t, 5*time.Second, options.sessionKeepAliveTicker)
 }
 
+func TestWithFailureInjection(t *testing.T) {
+	options, err := newClientOptions("localhost:6648", WithFailureInjection([]Failure{DizzyShardManager}))
+	require.NoError(t, err)
+	assert.True(t, options.failureInjection.Contains(DizzyShardManager))
+}
+
 // The errors of all the invalid options are reported.
 func TestNewClientOptionsReportsAllErrors(t *testing.T) {
 	_, err := newClientOptions("localhost:6648", WithIdentity(""), WithTLS(nil))
