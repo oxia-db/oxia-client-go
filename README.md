@@ -1,71 +1,24 @@
-# Oxia Go client
+<p align="center">
+  <a href="https://oxia-db.github.io"><img src="https://oxia-db.github.io/oxia-logo.svg" width="160" alt="Oxia"></a>
+</p>
 
-[![CI](https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml/badge.svg)](https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/oxia-db/oxia-client-go.svg)](https://pkg.go.dev/github.com/oxia-db/oxia-client-go)
+<h1 align="center">Oxia Go client</h1>
 
-The Go client of [Oxia](https://oxia-db.github.io), a distributed metadata store and coordination system.
+<p align="center">
+  <a href="https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml"><img src="https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://codecov.io/gh/oxia-db/oxia-client-go"><img src="https://codecov.io/gh/oxia-db/oxia-client-go/branch/main/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://pkg.go.dev/github.com/oxia-db/oxia-client-go"><img src="https://pkg.go.dev/badge/github.com/oxia-db/oxia-client-go.svg" alt="Go Reference"></a>
+  <a href="https://github.com/oxia-db/oxia-client-go/releases"><img src="https://img.shields.io/github/v/release/oxia-db/oxia-client-go" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
+</p>
 
-## Install
+<p align="center">
+  <a href="https://oxia-db.github.io/docs/clients/go"><b>Documentation</b></a>
+  · <a href="https://oxia-db.github.io/docs/getting-started">Getting started</a>
+  · <a href="https://pkg.go.dev/github.com/oxia-db/oxia-client-go">API reference</a>
+  · <a href="MIGRATION.md">Migration</a>
+</p>
 
 ```bash
 go get github.com/oxia-db/oxia-client-go
 ```
-
-## Quick start
-
-Start a server:
-
-```bash
-docker run -p 6648:6648 oxia/oxia:latest oxia standalone
-```
-
-Write and read a record:
-
-```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"log"
-
-	"github.com/oxia-db/oxia-client-go"
-)
-
-func main() {
-	client, err := oxia.NewSyncClient("localhost:6648")
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer client.Close()
-
-	ctx := context.Background()
-	if _, _, err = client.Put(ctx, "/my-key", []byte("my-value")); err != nil {
-		log.Fatal(err)
-	}
-	_, value, version, err := client.Get(ctx, "/my-key")
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("%s (version %d)\n", value, version.VersionId)
-}
-```
-
-## Documentation
-
-- [User guide](https://oxia-db.github.io/docs/clients/go) of the Go client
-- [API reference](https://pkg.go.dev/github.com/oxia-db/oxia-client-go)
-- [Oxia website](https://oxia-db.github.io): [getting started](https://oxia-db.github.io/docs/getting-started), features, deployment and architecture
-- [Migration](MIGRATION.md) from `github.com/oxia-db/oxia/oxia`
-
-## Contributing
-
-`make test` runs the unit tests, and `make test-integration` the integration tests, which need Docker. `make lint` runs
-the linters.
-
-Commits must be signed off (`git commit -s`): see the
-[contribution guide](https://github.com/oxia-db/oxia/blob/main/CONTRIBUTING.md).
-
-## License
-
-[Apache License 2.0](LICENSE)

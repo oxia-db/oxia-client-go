@@ -1,0 +1,17 @@
+# The check of the coverage is "make check-coverage": Codecov only reports it
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+comment: false
+
+ignore:
+  - "**/*.pb.go"
+  # Depends on the CPU
+  - "internal/common/metric/clock.go"
+  - "internal/common/metric/clock_amd64.go"

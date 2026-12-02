@@ -34,6 +34,9 @@ jobs:
   build:
     name: Build & Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # The upload to Codecov
     steps:
       - uses: actions/checkout@v6
 
@@ -60,6 +63,14 @@ jobs:
       - run: make test
       - run: make test-integration
       - run: make check-coverage
+
+      - name: Upload the coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          files: ./coverage.out,./coverage-integration.out
+          disable_search: true
+          # The pull requests from forks fall back to an upload without a token
+          use_oidc: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
 
   proto:
     name: Proto definitions
