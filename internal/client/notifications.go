@@ -304,6 +304,9 @@ func (snm *shardNotificationsManager[T]) multiplexNotificationBatch(nb *proto.No
 }
 
 func (snm *shardNotificationsManager[T]) deliver(key string, notification *proto.Notification) error {
+	if _, ok := proto.NotificationType_name[int32(notification.GetType())]; !ok {
+		panic("Invalid notification type")
+	}
 	select {
 	case snm.nm.multiplexCh <- snm.nm.convert(key, notification):
 		return nil
