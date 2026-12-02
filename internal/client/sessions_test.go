@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package client
 
 import (
 	"context"
@@ -116,10 +116,9 @@ func TestSessions_KeepAliveRetryDelayDoesNotGrow(t *testing.T) {
 	go func() { _ = grpcServer.Serve(listener) }()
 	defer grpcServer.Stop()
 
-	options, err := newClientOptions(listener.Addr().String())
-	require.NoError(t, err)
-	shardManager := &staticShardManager{leader: options.serviceAddress}
-	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+	options := testOptions(listener.Addr().String())
+	shardManager := &staticShardManager{leader: options.ServiceAddress}
+	rpcProvider := rpc.NewProvider(t.Context(), options.Namespace, nil, nil, options.ServiceAddress,
 		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, rpcProvider.Close())
@@ -233,14 +232,13 @@ func testSessionsFollowSplit(t *testing.T, test followSplitTest) {
 	go func() { _ = grpcServer.Serve(listener) }()
 	defer grpcServer.Stop()
 
-	options, err := newClientOptions(listener.Addr().String())
-	require.NoError(t, err)
-	splittable := newSplittableShardManager(options.serviceAddress)
+	options := testOptions(listener.Addr().String())
+	splittable := newSplittableShardManager(options.ServiceAddress)
 	var shardManager shard.Manager = splittable
 	if test.lookupFirst {
 		shardManager = unnotifiedShardManager{splittable}
 	}
-	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+	rpcProvider := rpc.NewProvider(t.Context(), options.Namespace, nil, nil, options.ServiceAddress,
 		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, rpcProvider.Close())
@@ -330,10 +328,9 @@ func TestSessions_ShardSplitDuringCreation(t *testing.T) {
 	go func() { _ = grpcServer.Serve(listener) }()
 	defer grpcServer.Stop()
 
-	options, err := newClientOptions(listener.Addr().String())
-	require.NoError(t, err)
-	shardManager := newSplittableShardManager(options.serviceAddress)
-	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+	options := testOptions(listener.Addr().String())
+	shardManager := newSplittableShardManager(options.ServiceAddress)
+	rpcProvider := rpc.NewProvider(t.Context(), options.Namespace, nil, nil, options.ServiceAddress,
 		func() shard.Manager { return shardManager })
 	defer func() {
 		assert.NoError(t, rpcProvider.Close())
@@ -390,7 +387,7 @@ func TestSessions_ShardSplitDuringCreation(t *testing.T) {
 // A shard split after the sessions were closed is not followed.
 func TestSessionsFollowSplitsAfterClose(t *testing.T) {
 	shardManager := &notificationsTestShardManager{shards: []int64{1, 2}, successors: map[int64][]int64{0: {1, 2}}}
-	s := newSessions(t.Context(), shardManager, &sessionsTestRpcProvider{}, clientOptions{requestTimeout: time.Second})
+	s := newSessions(t.Context(), shardManager, &sessionsTestRpcProvider{}, Options{RequestTimeout: time.Second})
 	cs := s.newClientSession(0)
 	cs.sessionId, cs.established = 10, true
 	s.sessionsByShard[0] = cs
@@ -407,7 +404,7 @@ func TestSessionsFollowSplitsAfterClose(t *testing.T) {
 // replaced its shard to inherit.
 func TestSessionsFollowSplitsSkipsSessionNotEstablished(t *testing.T) {
 	shardManager := &notificationsTestShardManager{shards: []int64{1, 2}, successors: map[int64][]int64{0: {1, 2}}}
-	s := newSessions(t.Context(), shardManager, &sessionsTestRpcProvider{}, clientOptions{requestTimeout: time.Second})
+	s := newSessions(t.Context(), shardManager, &sessionsTestRpcProvider{}, Options{RequestTimeout: time.Second})
 	defer s.cancelSessions()
 	cs := s.newClientSession(0)
 	s.sessionsByShard[0] = cs
@@ -426,7 +423,7 @@ func TestClientSessionExecuteWithIdFailsWhenContextExpires(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
 	s := newSessions(expired, &staticShardManager{shards: []int64{0}}, &sessionsTestRpcProvider{},
-		clientOptions{requestTimeout: time.Second})
+		Options{RequestTimeout: time.Second})
 	cs := s.newClientSession(0)
 
 	var results []error
@@ -439,7 +436,7 @@ func TestClientSessionExecuteWithIdFailsWhenContextExpires(t *testing.T) {
 	assert.ErrorIs(t, results[0], context.DeadlineExceeded)
 
 	s = newSessions(t.Context(), &staticShardManager{shards: []int64{0}}, &sessionsTestRpcProvider{},
-		clientOptions{requestTimeout: time.Second})
+		Options{RequestTimeout: time.Second})
 	cs = s.newClientSession(0)
 	s.cancelSessions()
 	err = cs.executeWithId(func(int64, error) {
@@ -461,7 +458,7 @@ func TestClientSessionClose(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			provider := &sessionsTestRpcProvider{closeErr: test.closeErr}
 			s := newSessions(t.Context(), &staticShardManager{shards: []int64{0}, leader: "leader:6648"}, provider,
-				clientOptions{requestTimeout: time.Second})
+				Options{RequestTimeout: time.Second})
 			defer s.cancelSessions()
 			cs := s.newClientSession(0)
 			cs.sessionId = 10

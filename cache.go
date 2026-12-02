@@ -80,10 +80,25 @@ type SerializeFunc func(value any) ([]byte, error)
 // DeserializeFunc is the deserialization function. eg: [json.Unmarshall].
 type DeserializeFunc func(data []byte, value any) error
 
+// Optional represents a wrapper for some value that can be present or not.
+type Optional[T any] interface {
+	// Present is true if the optional value is set
+	Present() bool
+
+	// Empty is true if the optional value is not set
+	Empty() bool
+
+	// Get the value and test if it was present
+	Get() (value T, ok bool)
+
+	// MustGet get the value and panic if it's not present
+	MustGet() T
+}
+
 // NewCache creates a new cache object for a specific type
 // Uses the `serializeFunc` and `deserializeFunc` for SerDe.
-func NewCache[T any](client SyncClient, serializeFunc SerializeFunc, deserializeFunc DeserializeFunc) (Cache[T], error) {
-	c, ok := client.(*syncClientImpl)
+func NewCache[T any](syncClient SyncClient, serializeFunc SerializeFunc, deserializeFunc DeserializeFunc) (Cache[T], error) {
+	c, ok := syncClient.(*syncClientImpl)
 	if !ok {
 		return nil, errors.New("Invalid client implementation")
 	}
@@ -435,21 +450,6 @@ type cachedResult[Value any] Optional[valueVersion[Value]]
 type valueVersion[Value any] struct {
 	value   Value
 	version Version
-}
-
-// Optional represents a wrapper for some value that can be present or not.
-type Optional[T any] interface {
-	// Present is true if the optional value is set
-	Present() bool
-
-	// Empty is true if the optional value is not set
-	Empty() bool
-
-	// Get the value and test if it was present
-	Get() (value T, ok bool)
-
-	// MustGet get the value and panic if it's not present
-	MustGet() T
 }
 
 type optional[T any] struct {

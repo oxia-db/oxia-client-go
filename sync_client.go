@@ -20,6 +20,7 @@ import (
 
 	"go.uber.org/multierr"
 
+	"github.com/oxia-db/oxia-client-go/internal/client"
 	"github.com/oxia-db/oxia-client-go/internal/model"
 )
 
@@ -28,25 +29,6 @@ type syncClientImpl struct {
 
 	asyncClient  AsyncClient
 	cacheManager *cacheManager
-}
-
-// NewSyncClient creates a new Oxia client with the sync interface
-//
-// ServiceAddress is the target host:port of any Oxia server to bootstrap the client. It is used for establishing the
-// shard assignments. Ideally this should be a load-balanced endpoint.
-//
-// A list of ClientOption arguments can be passed to configure the Oxia client.
-// Example:
-//
-//	client, err := oxia.NewSyncClient("my-oxia-service:6648", oxia.WithRequestTimeout(30*time.Second))
-func NewSyncClient(serviceAddress string, opts ...ClientOption) (SyncClient, error) {
-	options := append([]ClientOption{WithBatchLinger(0)}, opts...)
-
-	asyncClient, err := NewAsyncClient(serviceAddress, options...)
-	if err != nil {
-		return nil, err
-	}
-	return newSyncClient(asyncClient), nil
 }
 
 func newSyncClient(asyncClient AsyncClient) SyncClient {
@@ -86,16 +68,16 @@ type callContextOption struct {
 	callContext *model.CallContext
 }
 
-func (o *callContextOption) applyPut(opts *putOptions) {
-	opts.callContext = o.callContext
+func (o *callContextOption) applyPut(opts *client.PutOptions) {
+	opts.CallContext = o.callContext
 }
 
-func (o *callContextOption) applyDelete(opts *deleteOptions) {
-	opts.callContext = o.callContext
+func (o *callContextOption) applyDelete(opts *client.DeleteOptions) {
+	opts.CallContext = o.callContext
 }
 
-func (o *callContextOption) applyDeleteRange(opts *deleteRangeOptions) {
-	opts.callContext = o.callContext
+func (o *callContextOption) applyDeleteRange(opts *client.DeleteRangeOptions) {
+	opts.CallContext = o.callContext
 }
 
 func (c *syncClientImpl) Put(ctx context.Context, key string, value []byte, options ...PutOption) (string, Version, error) {

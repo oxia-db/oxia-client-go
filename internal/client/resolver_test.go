@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package client
 
 import (
 	"net/url"
@@ -49,7 +49,7 @@ type testServiceResolver struct {
 
 func (*testServiceResolver) Scheme() string { return "test" }
 
-func (r *testServiceResolver) Resolve(endpoint string, updater AddressUpdater) {
+func (r *testServiceResolver) Resolve(endpoint string, updater func(addresses []string) error) {
 	r.endpoints = append(r.endpoints, endpoint)
 	_ = updater(r.addresses)
 }

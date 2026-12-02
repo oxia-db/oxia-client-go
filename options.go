@@ -16,10 +16,10 @@ package oxia
 
 import (
 	"crypto/tls"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/emirpasic/gods/v2/sets/hashset"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel"
@@ -28,77 +28,10 @@ import (
 	"go.uber.org/multierr"
 
 	"github.com/oxia-db/oxia-client-go/auth"
+	"github.com/oxia-db/oxia-client-go/internal/client"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
-	"github.com/oxia-db/oxia-client-go/internal/model"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
-
-// BaseOption is an option that applies to all the client operations.
-type BaseOption interface {
-	PutOption
-	GetOption
-	DeleteOption
-	DeleteRangeOption
-	ListOption
-	RangeScanOption
-	GetSequenceUpdatesOption
-}
-
-type baseOptions struct {
-	partitionKey *string
-}
-
-type baseOptionsIf interface {
-	PartitionKey() *string
-}
-
-func (o *baseOptions) PartitionKey() *string {
-	return o.partitionKey
-}
-
-// --------------------------------------------------------------------------------------------
-
-type partitionKeyOpt struct {
-	partitionKey *string
-}
-
-func (o *partitionKeyOpt) applyPut(opts *putOptions) {
-	opts.partitionKey = o.partitionKey
-}
-
-func (o *partitionKeyOpt) applyDelete(opts *deleteOptions) {
-	opts.partitionKey = o.partitionKey
-}
-
-func (o *partitionKeyOpt) applyDeleteRange(opts *deleteRangeOptions) {
-	opts.partitionKey = o.partitionKey
-}
-
-func (o *partitionKeyOpt) applyGet(opts *getOptions) {
-	opts.partitionKey = o.partitionKey
-}
-
-func (o *partitionKeyOpt) applyList(opts *listOptions) {
-	opts.partitionKey = o.partitionKey
-}
-
-func (o *partitionKeyOpt) applyRangeScan(opts *rangeScanOptions) {
-	opts.partitionKey = o.partitionKey
-}
-
-func (o *partitionKeyOpt) applyGetSequenceUpdates(opts *getSequenceUpdatesOptions) {
-	opts.partitionKey = o.partitionKey
-}
-
-// PartitionKey overrides the partition routing with the specified `partitionKey` instead
-// of the regular record key.
-// Records with the same partitionKey will always be guaranteed to be co-located in the
-// same Oxia shard.
-func PartitionKey(partitionKey string) BaseOption {
-	return &partitionKeyOpt{
-		partitionKey: &partitionKey,
-	}
-}
 
 const (
 	DefaultBatchLinger         = 5 * time.Millisecond
@@ -109,64 +42,27 @@ const (
 	DefaultNamespace           = constant.DefaultNamespace
 )
 
-var (
-	ErrInvalidOptionBatchLinger         = errors.New("BatchLinger must be greater than or equal to zero")
-	ErrInvalidOptionMaxRequestsPerBatch = errors.New("MaxRequestsPerBatch must be greater than zero")
-	ErrInvalidOptionMaxBatchSize        = errors.New("MaxBatchSize must be greater than zero")
-	ErrInvalidOptionRequestTimeout      = errors.New("RequestTimeout must be greater than zero")
-	ErrInvalidOptionSessionTimeout      = errors.New("SessionTimeout must be greater than zero")
-	ErrInvalidOptionIdentity            = errors.New("Identity must be non-empty")
-	ErrInvalidOptionNamespace           = errors.New("Namespace cannot be empty")
-	ErrInvalidOptionTLS                 = errors.New("Tls cannot be empty")
-	ErrInvalidOptionAuthentication      = errors.New("Authentication cannot be empty")
-)
-
-// clientOptions contains options for the Oxia client.
-type clientOptions struct {
-	serviceAddress         string
-	namespace              string
-	batchLinger            time.Duration
-	maxRequestsPerBatch    int
-	maxBatchSize           int
-	requestTimeout         time.Duration
-	meterProvider          metric.MeterProvider
-	sessionTimeout         time.Duration
-	identity               string
-	tls                    *tls.Config
-	authentication         auth.Authentication
-	sessionKeepAliveTicker time.Duration
-	failureInjection       *hashset.Set[Failure]
-	resolver               ServiceResolver
-}
-
 func defaultIdentity() string {
 	return uuid.NewString()
 }
 
-// RequestTimeout defines how long the client will wait for responses before cancelling the request and failing
-// the request.
-func (o clientOptions) RequestTimeout() time.Duration {
-	return o.requestTimeout
-}
-
 // ClientOption is an interface for applying Oxia client options.
 type ClientOption interface {
-	// apply is used to set a ClientOption value of a clientOptions.
-	apply(option clientOptions) (clientOptions, error)
+	// apply is used to set a ClientOption value of the options.
+	apply(options client.Options) (client.Options, error)
 }
 
-func newClientOptions(serviceAddress string, opts ...ClientOption) (clientOptions, error) {
-	options := clientOptions{
-		serviceAddress:      serviceAddress,
-		namespace:           constant.DefaultNamespace,
-		batchLinger:         DefaultBatchLinger,
-		maxRequestsPerBatch: DefaultMaxRequestsPerBatch,
-		maxBatchSize:        DefaultMaxBatchSize,
-		requestTimeout:      DefaultRequestTimeout,
-		meterProvider:       noop.NewMeterProvider(),
-		sessionTimeout:      DefaultSessionTimeout,
-		identity:            defaultIdentity(),
-		failureInjection:    hashset.New[Failure](),
+func newClientOptions(serviceAddress string, opts ...ClientOption) (client.Options, error) {
+	options := client.Options{
+		ServiceAddress:      serviceAddress,
+		Namespace:           constant.DefaultNamespace,
+		BatchLinger:         DefaultBatchLinger,
+		MaxRequestsPerBatch: DefaultMaxRequestsPerBatch,
+		MaxBatchSize:        DefaultMaxBatchSize,
+		RequestTimeout:      DefaultRequestTimeout,
+		MeterProvider:       noop.NewMeterProvider(),
+		SessionTimeout:      DefaultSessionTimeout,
+		Identity:            defaultIdentity(),
 	}
 	var errs error
 	var err error
@@ -177,27 +73,27 @@ func newClientOptions(serviceAddress string, opts ...ClientOption) (clientOption
 		}
 	}
 	// ======== computed options =========
-	defaultTicker := options.sessionTimeout / 10
-	if defaultTicker > options.sessionKeepAliveTicker {
-		options.sessionKeepAliveTicker = defaultTicker
+	defaultTicker := options.SessionTimeout / 10
+	if defaultTicker > options.SessionKeepAliveTicker {
+		options.SessionKeepAliveTicker = defaultTicker
 	}
 	return options, errs
 }
 
-type clientOptionFunc func(clientOptions) (clientOptions, error)
+type clientOptionFunc func(client.Options) (client.Options, error)
 
-func (f clientOptionFunc) apply(c clientOptions) (clientOptions, error) {
+func (f clientOptionFunc) apply(c client.Options) (client.Options, error) {
 	return f(c)
 }
 
 // WithNamespace set the Oxia namespace to be used for this client.
 // If not set, the client will be using the `default` namespace.
 func WithNamespace(namespace string) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if namespace == "" {
 			return options, ErrInvalidOptionNamespace
 		}
-		options.namespace = namespace
+		options.Namespace = namespace
 		return options, nil
 	})
 }
@@ -205,11 +101,11 @@ func WithNamespace(namespace string) ClientOption {
 // WithBatchLinger defines how long the batcher will wait before sending a batched request. The value must be greater
 // than or equal to zero. A value of zero will disable linger, effectively disabling batching.
 func WithBatchLinger(batchLinger time.Duration) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if batchLinger < 0 {
 			return options, ErrInvalidOptionBatchLinger
 		}
-		options.batchLinger = batchLinger
+		options.BatchLinger = batchLinger
 		return options, nil
 	})
 }
@@ -217,31 +113,31 @@ func WithBatchLinger(batchLinger time.Duration) ClientOption {
 // WithMaxRequestsPerBatch defines how many individual requests a batch can contain before the batched request is sent.
 // The value must be greater than zero. A value of one will effectively disable batching.
 func WithMaxRequestsPerBatch(maxRequestsPerBatch int) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if maxRequestsPerBatch <= 0 {
 			return options, ErrInvalidOptionMaxRequestsPerBatch
 		}
-		options.maxRequestsPerBatch = maxRequestsPerBatch
+		options.MaxRequestsPerBatch = maxRequestsPerBatch
 		return options, nil
 	})
 }
 
 func WithRequestTimeout(requestTimeout time.Duration) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if requestTimeout <= 0 {
 			return options, ErrInvalidOptionRequestTimeout
 		}
-		options.requestTimeout = requestTimeout
+		options.RequestTimeout = requestTimeout
 		return options, nil
 	})
 }
 
 func WithMeterProvider(meterProvider metric.MeterProvider) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if meterProvider == nil {
-			options.meterProvider = noop.NewMeterProvider()
+			options.MeterProvider = noop.NewMeterProvider()
 		} else {
-			options.meterProvider = meterProvider
+			options.MeterProvider = meterProvider
 		}
 		return options, nil
 	})
@@ -254,48 +150,48 @@ func WithGlobalMeterProvider() ClientOption {
 
 // WithSessionTimeout specifies the session timeout to.
 func WithSessionTimeout(sessionTimeout time.Duration) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if sessionTimeout <= 0 {
 			return options, ErrInvalidOptionSessionTimeout
 		}
-		options.sessionTimeout = sessionTimeout
+		options.SessionTimeout = sessionTimeout
 		return options, nil
 	})
 }
 
 func WithIdentity(identity string) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if identity == "" {
 			return options, ErrInvalidOptionIdentity
 		}
-		options.identity = identity
+		options.Identity = identity
 		return options, nil
 	})
 }
 
 func WithTLS(tlsConf *tls.Config) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if tlsConf == nil {
 			return options, ErrInvalidOptionTLS
 		}
-		options.tls = tlsConf
+		options.TLS = tlsConf
 		return options, nil
 	})
 }
 
 func WithAuthentication(authentication auth.Authentication) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if authentication == nil {
 			return options, ErrInvalidOptionAuthentication
 		}
-		options.authentication = authentication
+		options.Authentication = authentication
 		return options, nil
 	})
 }
 
 func WithFailureInjection(failures []Failure) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
-		options.failureInjection = hashset.New(failures...)
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		options.DizzyShardManager = slices.Contains(failures, DizzyShardManager)
 		return options, nil
 	})
 }
@@ -303,27 +199,75 @@ func WithFailureInjection(failures []Failure) ClientOption {
 // WithSessionKeepAliveTicker is an internal API used to control the duration
 // of the session keep-alive ticker. This is for experimental use only.
 func WithSessionKeepAliveTicker(ticker time.Duration) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
-		options.sessionKeepAliveTicker = ticker
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
+		options.SessionKeepAliveTicker = ticker
 		return options, nil
 	})
 }
 
-type getOptions struct {
-	baseOptions
-	listOptions
-	comparisonType proto.KeyComparisonType
-	includeValue   bool
+// BaseOption is an option that applies to all the client operations.
+type BaseOption interface {
+	PutOption
+	GetOption
+	DeleteOption
+	DeleteRangeOption
+	ListOption
+	RangeScanOption
+	GetSequenceUpdatesOption
+}
+
+// --------------------------------------------------------------------------------------------
+
+type partitionKeyOpt struct {
+	partitionKey *string
+}
+
+func (o *partitionKeyOpt) applyPut(opts *client.PutOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyDelete(opts *client.DeleteOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyDeleteRange(opts *client.DeleteRangeOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyGet(opts *client.GetOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyList(opts *client.ListOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+func (o *partitionKeyOpt) applyGetSequenceUpdates(opts *client.GetSequenceUpdatesOptions) {
+	opts.PartitionKey = o.partitionKey
+}
+
+// PartitionKey overrides the partition routing with the specified `partitionKey` instead
+// of the regular record key.
+// Records with the same partitionKey will always be guaranteed to be co-located in the
+// same Oxia shard.
+func PartitionKey(partitionKey string) BaseOption {
+	return &partitionKeyOpt{
+		partitionKey: &partitionKey,
+	}
 }
 
 // GetOption represents an option for the [SyncClient.Get] operation.
 type GetOption interface {
-	applyGet(opts *getOptions)
+	applyGet(opts *client.GetOptions)
 }
 
-func newGetOptions(opts []GetOption) *getOptions {
-	getOpts := &getOptions{
-		includeValue: true,
+func newGetOptions(opts []GetOption) *client.GetOptions {
+	getOpts := &client.GetOptions{
+		IncludeValue: true,
 	}
 	for _, opt := range opts {
 		opt.applyGet(getOpts)
@@ -335,8 +279,8 @@ type getComparisonType struct {
 	comparisonType proto.KeyComparisonType
 }
 
-func (t *getComparisonType) applyGet(opts *getOptions) {
-	opts.comparisonType = t.comparisonType
+func (t *getComparisonType) applyGet(opts *client.GetOptions) {
+	opts.ComparisonType = t.comparisonType
 }
 
 // ComparisonEqual sets the Get() operation to compare the stored key for equality.
@@ -372,12 +316,12 @@ type includeValue struct {
 	includeValue bool
 }
 
-func (t *includeValue) applyGet(opts *getOptions) {
-	opts.includeValue = t.includeValue
+func (t *includeValue) applyGet(opts *client.GetOptions) {
+	opts.IncludeValue = t.includeValue
 }
 
-func (t *includeValue) applyRangeScan(opts *rangeScanOptions) {
-	opts.includeValue = t.includeValue
+func (t *includeValue) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.IncludeValue = t.includeValue
 }
 
 // ReadOption is an option of the operations that read records: Get and RangeScan.
@@ -395,43 +339,34 @@ func IncludeValue(include bool) ReadOption {
 	}
 }
 
-type putOptions struct {
-	baseOptions
-	expectedVersion    *int64
-	ephemeral          bool
-	sequenceKeysDeltas []uint64
-	secondaryIndexes   []*secondaryIdxOption
-	callContext        *model.CallContext
-}
-
 // PutOption represents an option for the [SyncClient.Put] operation.
 type PutOption interface {
-	applyPut(opts *putOptions)
+	applyPut(opts *client.PutOptions)
 }
 
-func newPutOptions(opts []PutOption) (*putOptions, error) {
-	putOpts := &putOptions{}
+func newPutOptions(opts []PutOption) (*client.PutOptions, error) {
+	putOpts := &client.PutOptions{}
 	for _, opt := range opts {
 		opt.applyPut(putOpts)
 	}
 
-	for _, secondaryIndex := range putOpts.secondaryIndexes {
-		if strings.IndexByte(secondaryIndex.indexName, '/') >= 0 {
+	for _, secondaryIndex := range putOpts.SecondaryIndexes {
+		if strings.IndexByte(secondaryIndex.IndexName, '/') >= 0 {
 			return nil, errors.Wrapf(ErrInvalidOptions,
-				"secondary index name %q must not contain '/'", secondaryIndex.indexName)
+				"secondary index name %q must not contain '/'", secondaryIndex.IndexName)
 		}
 	}
 
-	if len(putOpts.sequenceKeysDeltas) > 0 {
-		if putOpts.partitionKey == nil {
+	if len(putOpts.SequenceKeysDeltas) > 0 {
+		if putOpts.PartitionKey == nil {
 			return nil, errors.Wrap(ErrInvalidOptions, "usage of sequential keys requires PartitionKey() to be set")
 		}
 
-		if putOpts.expectedVersion != nil {
+		if putOpts.ExpectedVersionId != nil {
 			return nil, errors.Wrap(ErrInvalidOptions, "usage of sequential keys does not allow to specify an ExpectedVersionId")
 		}
 
-		if putOpts.sequenceKeysDeltas[0] == 0 {
+		if putOpts.SequenceKeysDeltas[0] == 0 {
 			return nil, errors.Wrap(ErrInvalidOptions, "first delta in sequence keys delta must always be > 0")
 		}
 	}
@@ -449,8 +384,8 @@ type ephemeral struct{}
 
 var ephemeralFlag = &ephemeral{}
 
-func (*ephemeral) applyPut(opts *putOptions) {
-	opts.ephemeral = true
+func (*ephemeral) applyPut(opts *client.PutOptions) {
+	opts.Ephemeral = true
 }
 
 // Ephemeral marks the record to be created as an ephemeral record.
@@ -469,8 +404,8 @@ type sequenceKeysDeltas struct {
 	sequenceKeysDeltas []uint64
 }
 
-func (s *sequenceKeysDeltas) applyPut(opts *putOptions) {
-	opts.sequenceKeysDeltas = s.sequenceKeysDeltas
+func (s *sequenceKeysDeltas) applyPut(opts *client.PutOptions) {
+	opts.SequenceKeysDeltas = s.sequenceKeysDeltas
 }
 
 // SequenceKeysDeltas will request that the final record key to be
@@ -490,8 +425,11 @@ type secondaryIdxOption struct {
 	secondaryKey string
 }
 
-func (s *secondaryIdxOption) applyPut(opts *putOptions) {
-	opts.secondaryIndexes = append(opts.secondaryIndexes, s)
+func (s *secondaryIdxOption) applyPut(opts *client.PutOptions) {
+	opts.SecondaryIndexes = append(opts.SecondaryIndexes, &proto.SecondaryIndex{
+		IndexName:    s.indexName,
+		SecondaryKey: s.secondaryKey,
+	})
 }
 
 // SecondaryIndex lets users specify additional keys to index the record.
@@ -503,20 +441,14 @@ func SecondaryIndex(indexName string, secondaryKey string) PutOption {
 	return &secondaryIdxOption{indexName, secondaryKey}
 }
 
-type deleteOptions struct {
-	baseOptions
-	expectedVersion *int64
-	callContext     *model.CallContext
-}
-
 // DeleteOption represents an option for the [SyncClient.Delete] operation.
 type DeleteOption interface {
 	PutOption
-	applyDelete(opts *deleteOptions)
+	applyDelete(opts *client.DeleteOptions)
 }
 
-func newDeleteOptions(opts []DeleteOption) *deleteOptions {
-	deleteOpts := &deleteOptions{}
+func newDeleteOptions(opts []DeleteOption) *client.DeleteOptions {
+	deleteOpts := &client.DeleteOptions{}
 	for _, opt := range opts {
 		opt.applyDelete(deleteOpts)
 	}
@@ -533,49 +465,36 @@ type expectedVersionId struct {
 	versionId int64
 }
 
-func (e *expectedVersionId) applyPut(opts *putOptions) {
-	opts.expectedVersion = &e.versionId
+func (e *expectedVersionId) applyPut(opts *client.PutOptions) {
+	opts.ExpectedVersionId = &e.versionId
 }
 
-func (e *expectedVersionId) applyDelete(opts *deleteOptions) {
-	opts.expectedVersion = &e.versionId
-}
-
-type deleteRangeOptions struct {
-	baseOptions
-	callContext *model.CallContext
+func (e *expectedVersionId) applyDelete(opts *client.DeleteOptions) {
+	opts.ExpectedVersionId = &e.versionId
 }
 
 // DeleteRangeOption represents an option for the [SyncClient.Delete] operation.
 type DeleteRangeOption interface {
-	applyDeleteRange(opts *deleteRangeOptions)
+	applyDeleteRange(opts *client.DeleteRangeOptions)
 }
 
-func newDeleteRangeOptions(opts []DeleteRangeOption) *deleteRangeOptions {
-	deleteRangeOpts := &deleteRangeOptions{}
+func newDeleteRangeOptions(opts []DeleteRangeOption) *client.DeleteRangeOptions {
+	deleteRangeOpts := &client.DeleteRangeOptions{}
 	for _, opt := range opts {
 		opt.applyDeleteRange(deleteRangeOpts)
 	}
 	return deleteRangeOpts
 }
 
-type listOptions struct {
-	baseOptions
-
-	secondaryIndexName *string
-	showInternalKeys   bool
-	endInclusive       bool
-}
-
 // ListOption represents an option for the [SyncClient.List] operation.
 type ListOption interface {
-	applyList(opts *listOptions)
-	applyRangeScan(opts *rangeScanOptions)
-	applyGet(opts *getOptions)
+	applyList(opts *client.ListOptions)
+	applyRangeScan(opts *client.RangeScanOptions)
+	applyGet(opts *client.GetOptions)
 }
 
-func newListOptions(opts []ListOption) *listOptions {
-	listOpts := &listOptions{}
+func newListOptions(opts []ListOption) *client.ListOptions {
+	listOpts := &client.ListOptions{}
 	for _, opt := range opts {
 		opt.applyList(listOpts)
 	}
@@ -586,16 +505,16 @@ type useIndex struct {
 	indexName string
 }
 
-func (u *useIndex) applyList(opts *listOptions) {
-	opts.secondaryIndexName = &u.indexName
+func (u *useIndex) applyList(opts *client.ListOptions) {
+	opts.SecondaryIndexName = &u.indexName
 }
 
-func (u *useIndex) applyRangeScan(opts *rangeScanOptions) {
-	opts.secondaryIndexName = &u.indexName
+func (u *useIndex) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.SecondaryIndexName = &u.indexName
 }
 
-func (u *useIndex) applyGet(opts *getOptions) {
-	opts.secondaryIndexName = &u.indexName
+func (u *useIndex) applyGet(opts *client.GetOptions) {
+	opts.SecondaryIndexName = &u.indexName
 }
 
 // UseIndex selects the secondary index used to interpret keys and key ranges
@@ -611,15 +530,15 @@ type showInternalKeys struct {
 	showInternalKeys bool
 }
 
-func (u *showInternalKeys) applyList(opts *listOptions) {
-	opts.showInternalKeys = u.showInternalKeys
+func (u *showInternalKeys) applyList(opts *client.ListOptions) {
+	opts.ShowInternalKeys = u.showInternalKeys
 }
 
-func (u *showInternalKeys) applyRangeScan(opts *rangeScanOptions) {
-	opts.showInternalKeys = u.showInternalKeys
+func (u *showInternalKeys) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.ShowInternalKeys = u.showInternalKeys
 }
 
-func (*showInternalKeys) applyGet(*getOptions) {
+func (*showInternalKeys) applyGet(*client.GetOptions) {
 	// No-op
 }
 
@@ -633,15 +552,15 @@ func ShowInternalKeys(show bool) ListOption {
 
 type endInclusive struct{}
 
-func (endInclusive) applyList(opts *listOptions) {
-	opts.endInclusive = true
+func (endInclusive) applyList(opts *client.ListOptions) {
+	opts.EndInclusive = true
 }
 
-func (endInclusive) applyRangeScan(opts *rangeScanOptions) {
-	opts.endInclusive = true
+func (endInclusive) applyRangeScan(opts *client.RangeScanOptions) {
+	opts.EndInclusive = true
 }
 
-func (endInclusive) applyGet(*getOptions) {
+func (endInclusive) applyGet(*client.GetOptions) {
 	// No-op
 }
 
@@ -658,35 +577,26 @@ func EndInclusive() ListOption {
 	return endInclusive{}
 }
 
-type rangeScanOptions struct {
-	listOptions
-	includeValue bool
-}
-
 // RangeScanOption represents an option for the [SyncClient.RangeScan] operation.
 type RangeScanOption interface {
-	applyRangeScan(opts *rangeScanOptions)
+	applyRangeScan(opts *client.RangeScanOptions)
 }
 
-func newRangeScanOptions(opts []RangeScanOption) *rangeScanOptions {
-	rangeScanOpts := &rangeScanOptions{includeValue: true}
+func newRangeScanOptions(opts []RangeScanOption) *client.RangeScanOptions {
+	rangeScanOpts := &client.RangeScanOptions{IncludeValue: true}
 	for _, opt := range opts {
 		opt.applyRangeScan(rangeScanOpts)
 	}
 	return rangeScanOpts
 }
 
-type getSequenceUpdatesOptions struct {
-	baseOptions
-}
-
 // GetSequenceUpdatesOption represents an option for the [SyncClient.GetSequenceUpdates] operation.
 type GetSequenceUpdatesOption interface {
-	applyGetSequenceUpdates(opts *getSequenceUpdatesOptions)
+	applyGetSequenceUpdates(opts *client.GetSequenceUpdatesOptions)
 }
 
-func newGetSequenceUpdatesOptions(opts []GetSequenceUpdatesOption) *getSequenceUpdatesOptions {
-	getSequenceUpdatesOptions := &getSequenceUpdatesOptions{}
+func newGetSequenceUpdatesOptions(opts []GetSequenceUpdatesOption) *client.GetSequenceUpdatesOptions {
+	getSequenceUpdatesOptions := &client.GetSequenceUpdatesOptions{}
 	for _, opt := range opts {
 		opt.applyGetSequenceUpdates(getSequenceUpdatesOptions)
 	}

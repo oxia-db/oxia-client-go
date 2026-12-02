@@ -20,14 +20,14 @@ import (
 	"testing"
 	"time"
 
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric/noop"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/oxia-db/oxia-client-go/auth"
-	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 func TestWithDialResolver(t *testing.T) {
@@ -37,13 +37,13 @@ func TestWithDialResolver(t *testing.T) {
 		WithDialResolver(r),
 	)
 	require.NoError(t, err)
-	assert.Equal(t, r, options.resolver)
+	assert.Equal(t, resolver{r}, options.Resolver)
 }
 
 func TestWithDialResolver_NotSet(t *testing.T) {
 	options, err := newClientOptions("localhost:6648")
 	require.NoError(t, err)
-	assert.Nil(t, options.resolver)
+	assert.Nil(t, options.Resolver)
 }
 
 func TestWithDialResolver_Nil(t *testing.T) {
@@ -59,47 +59,47 @@ func TestWithDialResolver_EmptyScheme(t *testing.T) {
 func TestWithNamespace(t *testing.T) {
 	options, err := newClientOptions("localhost:6648", WithNamespace("ns"))
 	require.NoError(t, err)
-	assert.Equal(t, "ns", options.namespace)
+	assert.Equal(t, "ns", options.Namespace)
 
 	options, err = newClientOptions("localhost:6648", WithNamespace(""))
 	assert.ErrorIs(t, err, ErrInvalidOptionNamespace)
-	assert.Equal(t, DefaultNamespace, options.namespace)
+	assert.Equal(t, DefaultNamespace, options.Namespace)
 }
 
 func TestWithMeterProvider(t *testing.T) {
 	meterProvider := sdkmetric.NewMeterProvider()
 	options, err := newClientOptions("localhost:6648", WithMeterProvider(meterProvider))
 	require.NoError(t, err)
-	assert.Same(t, meterProvider, options.meterProvider)
+	assert.Same(t, meterProvider, options.MeterProvider)
 
 	// Without a meter provider, the client records no metrics
 	options, err = newClientOptions("localhost:6648", WithMeterProvider(nil))
 	require.NoError(t, err)
-	assert.IsType(t, noop.MeterProvider{}, options.meterProvider)
+	assert.IsType(t, noop.MeterProvider{}, options.MeterProvider)
 }
 
 func TestWithGlobalMeterProvider(t *testing.T) {
 	options, err := newClientOptions("localhost:6648", WithGlobalMeterProvider())
 	require.NoError(t, err)
-	assert.Equal(t, otel.GetMeterProvider(), options.meterProvider)
+	assert.Equal(t, otel.GetMeterProvider(), options.MeterProvider)
 }
 
 func TestWithSessionTimeout(t *testing.T) {
 	options, err := newClientOptions("localhost:6648", WithSessionTimeout(20*time.Second))
 	require.NoError(t, err)
-	assert.Equal(t, 20*time.Second, options.sessionTimeout)
+	assert.Equal(t, 20*time.Second, options.SessionTimeout)
 	// The session keep-alive defaults to a tenth of its timeout
-	assert.Equal(t, 2*time.Second, options.sessionKeepAliveTicker)
+	assert.Equal(t, 2*time.Second, options.SessionKeepAliveTicker)
 
 	options, err = newClientOptions("localhost:6648", WithSessionTimeout(0))
 	assert.ErrorIs(t, err, ErrInvalidOptionSessionTimeout)
-	assert.Equal(t, DefaultSessionTimeout, options.sessionTimeout)
+	assert.Equal(t, DefaultSessionTimeout, options.SessionTimeout)
 }
 
 func TestWithIdentity(t *testing.T) {
 	options, err := newClientOptions("localhost:6648", WithIdentity("client-1"))
 	require.NoError(t, err)
-	assert.Equal(t, "client-1", options.identity)
+	assert.Equal(t, "client-1", options.Identity)
 
 	_, err = newClientOptions("localhost:6648", WithIdentity(""))
 	assert.ErrorIs(t, err, ErrInvalidOptionIdentity)
@@ -109,7 +109,7 @@ func TestWithTLS(t *testing.T) {
 	tlsConf := &tls.Config{MinVersion: tls.VersionTLS13}
 	options, err := newClientOptions("localhost:6648", WithTLS(tlsConf))
 	require.NoError(t, err)
-	assert.Same(t, tlsConf, options.tls)
+	assert.Same(t, tlsConf, options.TLS)
 
 	_, err = newClientOptions("localhost:6648", WithTLS(nil))
 	assert.ErrorIs(t, err, ErrInvalidOptionTLS)
@@ -119,7 +119,7 @@ func TestWithAuthentication(t *testing.T) {
 	authentication := &mockAuthentication{}
 	options, err := newClientOptions("localhost:6648", WithAuthentication(authentication))
 	require.NoError(t, err)
-	assert.Same(t, authentication, options.authentication)
+	assert.Same(t, authentication, options.Authentication)
 
 	_, err = newClientOptions("localhost:6648", WithAuthentication(nil))
 	assert.ErrorIs(t, err, ErrInvalidOptionAuthentication)
@@ -128,13 +128,13 @@ func TestWithAuthentication(t *testing.T) {
 func TestWithSessionKeepAliveTicker(t *testing.T) {
 	options, err := newClientOptions("localhost:6648", WithSessionKeepAliveTicker(5*time.Second))
 	require.NoError(t, err)
-	assert.Equal(t, 5*time.Second, options.sessionKeepAliveTicker)
+	assert.Equal(t, 5*time.Second, options.SessionKeepAliveTicker)
 }
 
 func TestWithFailureInjection(t *testing.T) {
 	options, err := newClientOptions("localhost:6648", WithFailureInjection([]Failure{DizzyShardManager}))
 	require.NoError(t, err)
-	assert.True(t, options.failureInjection.Contains(DizzyShardManager))
+	assert.True(t, options.DizzyShardManager)
 }
 
 // The errors of all the invalid options are reported.
@@ -161,6 +161,71 @@ func (*mockAuthentication) GetRequestMetadata(context.Context, ...string) (map[s
 
 func (*mockAuthentication) RequireTransportSecurity() bool { return false }
 
+func TestNewClientConfig(t *testing.T) {
+	options, err := newClientOptions("serviceAddress")
+	assert.NoError(t, err)
+
+	assert.Equal(t, "serviceAddress", options.ServiceAddress)
+	assert.Equal(t, DefaultBatchLinger, options.BatchLinger)
+	assert.Equal(t, DefaultMaxRequestsPerBatch, options.MaxRequestsPerBatch)
+	assert.Equal(t, DefaultRequestTimeout, options.RequestTimeout)
+}
+
+func TestWithBatchLinger(t *testing.T) {
+	for _, item := range []struct {
+		batchLinger         time.Duration
+		expectedBatchLinger time.Duration
+		expectedErr         error
+	}{
+		{-1, DefaultBatchLinger, ErrInvalidOptionBatchLinger},
+		{0, 0, nil},
+		{1, 1, nil},
+	} {
+		options, err := newClientOptions("serviceAddress", WithBatchLinger(item.batchLinger))
+		assert.Equal(t, item.expectedBatchLinger, options.BatchLinger)
+		assert.ErrorIs(t, err, item.expectedErr)
+	}
+}
+
+func TestWithMaxRequestsPerBatch(t *testing.T) {
+	for _, item := range []struct {
+		maxRequestsPerBatch         int
+		expectedMaxRequestsPerBatch int
+		expectedErr                 error
+	}{
+		{-1, DefaultMaxRequestsPerBatch, ErrInvalidOptionMaxRequestsPerBatch},
+		{0, DefaultMaxRequestsPerBatch, ErrInvalidOptionMaxRequestsPerBatch},
+		{1, 1, nil},
+	} {
+		options, err := newClientOptions("serviceAddress", WithMaxRequestsPerBatch(item.maxRequestsPerBatch))
+		assert.Equal(t, item.expectedMaxRequestsPerBatch, options.MaxRequestsPerBatch)
+		assert.ErrorIs(t, err, item.expectedErr)
+	}
+}
+
+func TestWithRequestTimeout(t *testing.T) {
+	for _, item := range []struct {
+		requestTimeout         time.Duration
+		expectedRequestTimeout time.Duration
+		expectedErr            error
+	}{
+		{-1, DefaultRequestTimeout, ErrInvalidOptionRequestTimeout},
+		{0, DefaultRequestTimeout, ErrInvalidOptionRequestTimeout},
+		{1, 1, nil},
+	} {
+		options, err := newClientOptions("serviceAddress", WithRequestTimeout(item.requestTimeout))
+		assert.Equal(t, item.expectedRequestTimeout, options.RequestTimeout)
+		assert.ErrorIs(t, err, item.expectedErr)
+	}
+}
+
+func TestNewClientInvalidOption(t *testing.T) {
+	_, err := NewSyncClient("localhost:6648", WithIdentity(""))
+	assert.ErrorIs(t, err, ErrInvalidOptionIdentity)
+	_, err = NewAsyncClient("localhost:6648", WithRequestTimeout(0))
+	assert.ErrorIs(t, err, ErrInvalidOptionRequestTimeout)
+}
+
 func TestSecondaryIndexNameValidation(t *testing.T) {
 	_, err := newPutOptions([]PutOption{SecondaryIndex("tenant/users", "email")})
 	require.Error(t, err)
@@ -169,11 +234,6 @@ func TestSecondaryIndexNameValidation(t *testing.T) {
 
 	_, err = newPutOptions([]PutOption{SecondaryIndex("tenant", "users/email")})
 	assert.NoError(t, err)
-}
-
-func TestInvalidArgumentStatus(t *testing.T) {
-	result := toPutResult("key", &proto.PutResponse{Status: proto.Status_INVALID_ARGUMENT})
-	assert.ErrorIs(t, result.Err, ErrInvalidOptions)
 }
 
 func TestSequenceKeysDeltasValidation(t *testing.T) {
@@ -191,75 +251,17 @@ func TestSequenceKeysDeltasValidation(t *testing.T) {
 
 	putOpts, err := newPutOptions([]PutOption{SequenceKeysDeltas(1, 0), PartitionKey("p")})
 	require.NoError(t, err)
-	assert.Equal(t, []uint64{1, 0}, putOpts.sequenceKeysDeltas)
-}
-
-func TestNewClientConfig(t *testing.T) {
-	options, err := newClientOptions("serviceAddress")
-	assert.NoError(t, err)
-
-	assert.Equal(t, "serviceAddress", options.serviceAddress)
-	assert.Equal(t, DefaultBatchLinger, options.batchLinger)
-	assert.Equal(t, DefaultMaxRequestsPerBatch, options.maxRequestsPerBatch)
-	assert.Equal(t, DefaultRequestTimeout, options.requestTimeout)
-}
-
-func TestWithBatchLinger(t *testing.T) {
-	for _, item := range []struct {
-		batchLinger         time.Duration
-		expectedBatchLinger time.Duration
-		expectedErr         error
-	}{
-		{-1, DefaultBatchLinger, ErrInvalidOptionBatchLinger},
-		{0, 0, nil},
-		{1, 1, nil},
-	} {
-		options, err := newClientOptions("serviceAddress", WithBatchLinger(item.batchLinger))
-		assert.Equal(t, item.expectedBatchLinger, options.batchLinger)
-		assert.ErrorIs(t, err, item.expectedErr)
-	}
-}
-
-func TestWithMaxRequestsPerBatch(t *testing.T) {
-	for _, item := range []struct {
-		maxRequestsPerBatch         int
-		expectedMaxRequestsPerBatch int
-		expectedErr                 error
-	}{
-		{-1, DefaultMaxRequestsPerBatch, ErrInvalidOptionMaxRequestsPerBatch},
-		{0, DefaultMaxRequestsPerBatch, ErrInvalidOptionMaxRequestsPerBatch},
-		{1, 1, nil},
-	} {
-		options, err := newClientOptions("serviceAddress", WithMaxRequestsPerBatch(item.maxRequestsPerBatch))
-		assert.Equal(t, item.expectedMaxRequestsPerBatch, options.maxRequestsPerBatch)
-		assert.ErrorIs(t, err, item.expectedErr)
-	}
-}
-
-func TestWithRequestTimeout(t *testing.T) {
-	for _, item := range []struct {
-		requestTimeout         time.Duration
-		expectedRequestTimeout time.Duration
-		expectedErr            error
-	}{
-		{-1, DefaultRequestTimeout, ErrInvalidOptionRequestTimeout},
-		{0, DefaultRequestTimeout, ErrInvalidOptionRequestTimeout},
-		{1, 1, nil},
-	} {
-		options, err := newClientOptions("serviceAddress", WithRequestTimeout(item.requestTimeout))
-		assert.Equal(t, item.expectedRequestTimeout, options.RequestTimeout())
-		assert.ErrorIs(t, err, item.expectedErr)
-	}
+	assert.Equal(t, []uint64{1, 0}, putOpts.SequenceKeysDeltas)
 }
 
 func TestShowInternalKeysAppliesToListAndRangeScanOnly(t *testing.T) {
-	assert.True(t, newListOptions([]ListOption{ShowInternalKeys(true)}).showInternalKeys)
-	assert.True(t, newRangeScanOptions([]RangeScanOption{ShowInternalKeys(true)}).showInternalKeys)
+	assert.True(t, newListOptions([]ListOption{ShowInternalKeys(true)}).ShowInternalKeys)
+	assert.True(t, newRangeScanOptions([]RangeScanOption{ShowInternalKeys(true)}).ShowInternalKeys)
 	assert.Equal(t, newGetOptions(nil), newGetOptions([]GetOption{ShowInternalKeys(true)}))
 }
 
 func TestEndInclusiveAppliesToListAndRangeScanOnly(t *testing.T) {
-	assert.True(t, newListOptions([]ListOption{EndInclusive()}).endInclusive)
-	assert.True(t, newRangeScanOptions([]RangeScanOption{EndInclusive()}).endInclusive)
+	assert.True(t, newListOptions([]ListOption{EndInclusive()}).EndInclusive)
+	assert.True(t, newRangeScanOptions([]RangeScanOption{EndInclusive()}).EndInclusive)
 	assert.Equal(t, newGetOptions(nil), newGetOptions([]GetOption{EndInclusive()}))
 }

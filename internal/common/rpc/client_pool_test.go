@@ -409,3 +409,14 @@ func TestClientPoolConcurrentGetRpcSharesConnection(t *testing.T) {
 		assert.NoError(t, pool.Close())
 	}
 }
+
+func TestClientPoolGetOrCreateConnectionReusesConnection(t *testing.T) {
+	pool := NewClientPool(nil, nil).(*clientPool)
+	defer pool.Close()
+
+	first, err := pool.getOrCreateConnection("localhost:1")
+	require.NoError(t, err)
+	second, err := pool.getOrCreateConnection("localhost:1")
+	require.NoError(t, err)
+	assert.Same(t, first, second)
+}

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package client
 
 import (
 	"context"
@@ -156,14 +156,21 @@ func (m *mockAdminClientPool) Clear(string) {}
 
 var _ rpc.ClientPool = (*mockAdminClientPool)(nil)
 
+var testAdminErrors = AdminErrors{
+	Unauthorized:    errors.New("unauthorized"),
+	Unauthenticated: errors.New("unauthenticated"),
+	Unknown:         errors.New("unknown"),
+}
+
 type adminContextKey struct{}
 
 func TestAdminClientListDataServersPassesContext(t *testing.T) {
 	adminClient := &mockAdminRpcClient{
 		listDataServersResponse: &proto.ListDataServersResponse{},
 	}
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: adminClient,
 		},
@@ -177,8 +184,9 @@ func TestAdminClientListDataServersPassesContext(t *testing.T) {
 }
 
 func TestAdminClientListDataServersMapsGrpcErrors(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				listDataServersErr: grpcstatus.Error(codes.NotFound, "data server not found"),
@@ -188,13 +196,14 @@ func TestAdminClientListDataServersMapsGrpcErrors(t *testing.T) {
 
 	_, err := admin.ListDataServers(context.Background())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUnknown)
+	assert.ErrorIs(t, err, testAdminErrors.Unknown)
 	assert.Equal(t, codes.NotFound, grpcstatus.Code(err))
 }
 
 func TestAdminClientListDataServersMapsUnavailableConnection(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			err: grpcstatus.Error(codes.Unavailable, "connection refused"),
 		},
@@ -202,13 +211,14 @@ func TestAdminClientListDataServersMapsUnavailableConnection(t *testing.T) {
 
 	_, err := admin.ListDataServers(context.Background())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUnknown)
+	assert.ErrorIs(t, err, testAdminErrors.Unknown)
 	assert.Equal(t, codes.Unavailable, grpcstatus.Code(err))
 }
 
 func TestAdminClientListDataServersMapsAuthErrors(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				listDataServersErr: grpcstatus.Error(codes.PermissionDenied, "forbidden"),
@@ -218,7 +228,7 @@ func TestAdminClientListDataServersMapsAuthErrors(t *testing.T) {
 
 	_, err := admin.ListDataServers(context.Background())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUnauthorized)
+	assert.ErrorIs(t, err, testAdminErrors.Unauthorized)
 	assert.Equal(t, codes.PermissionDenied, grpcstatus.Code(err))
 
 	admin.clientPool = &mockAdminClientPool{
@@ -229,7 +239,7 @@ func TestAdminClientListDataServersMapsAuthErrors(t *testing.T) {
 
 	_, err = admin.ListDataServers(context.Background())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUnauthenticated)
+	assert.ErrorIs(t, err, testAdminErrors.Unauthenticated)
 	assert.Equal(t, codes.Unauthenticated, grpcstatus.Code(err))
 }
 
@@ -237,18 +247,19 @@ func TestAdminClientListDataServersMapsAuthErrors(t *testing.T) {
 // being retried.
 func TestAdminClientListDataServersFailsWithoutClient(t *testing.T) {
 	pool := &mockAdminClientPool{}
-	admin := &adminClientImpl{adminAddr: "admin-addr", clientPool: pool}
+	admin := &AdminClient{adminAddr: "admin-addr", clientPool: pool, errors: testAdminErrors}
 
 	_, err := admin.ListDataServers(context.Background())
-	assert.ErrorIs(t, err, ErrUnknown)
+	assert.ErrorIs(t, err, testAdminErrors.Unknown)
 	assert.ErrorContains(t, err, errUnableToConnectToAdminServer)
 	assert.Equal(t, []string{"admin-addr"}, pool.targets)
 }
 
 func TestAdminClientRequestsFailOnServerError(t *testing.T) {
 	errServer := grpcstatus.Error(codes.Internal, "server error")
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				listDataServersErr:  errServer,
@@ -292,7 +303,7 @@ func TestAdminClientRequestsFailOnServerError(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, err := request()
-			assert.ErrorIs(t, err, ErrUnknown)
+			assert.ErrorIs(t, err, testAdminErrors.Unknown)
 			assert.Equal(t, codes.Internal, grpcstatus.Code(err))
 			assert.Nil(t, result)
 		})
@@ -301,8 +312,9 @@ func TestAdminClientRequestsFailOnServerError(t *testing.T) {
 
 func TestAdminClientListDataServersReturnsResponse(t *testing.T) {
 	serverName := "server-1"
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				listDataServersResponse: &proto.ListDataServersResponse{
@@ -360,7 +372,8 @@ func TestAdminClientListDataServersRedirectsToCoordinatorLeader(t *testing.T) {
 			},
 		},
 	}
-	admin := &adminClientImpl{
+	admin := &AdminClient{
+		errors:     testAdminErrors,
 		adminAddr:  "coordinator-0:6651",
 		clientPool: pool,
 	}
@@ -374,8 +387,9 @@ func TestAdminClientListDataServersRedirectsToCoordinatorLeader(t *testing.T) {
 
 func TestAdminClientGetDataServerReturnsResponse(t *testing.T) {
 	serverName := "server-1"
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				getDataServerResponse: &proto.GetDataServerResponse{
@@ -409,8 +423,9 @@ func TestAdminClientGetDataServerReturnsResponse(t *testing.T) {
 
 func TestAdminClientCreateDataServerReturnsResponse(t *testing.T) {
 	serverName := "server-1"
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				createDataServerResp: &proto.CreateDataServerResponse{
@@ -448,8 +463,9 @@ func TestAdminClientCreateDataServerReturnsResponse(t *testing.T) {
 
 func TestAdminClientPatchDataServerReturnsResponse(t *testing.T) {
 	serverName := "server-1"
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				patchDataServerResp: &proto.PatchDataServerResponse{
@@ -489,8 +505,9 @@ func TestAdminClientPatchDataServerReturnsResponse(t *testing.T) {
 
 func TestAdminClientDeleteDataServerReturnsResponse(t *testing.T) {
 	serverName := "server-1"
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				deleteDataServerResp: &proto.DeleteDataServerResponse{
@@ -522,8 +539,9 @@ func TestAdminClientDeleteDataServerReturnsResponse(t *testing.T) {
 
 func TestAdminClientDrainedDataServerSendsTheName(t *testing.T) {
 	adminClient := &mockAdminRpcClient{}
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr:  "admin-addr",
+		errors:     testAdminErrors,
 		clientPool: &mockAdminClientPool{adminClient: adminClient},
 	}
 
@@ -533,8 +551,9 @@ func TestAdminClientDrainedDataServerSendsTheName(t *testing.T) {
 }
 
 func TestAdminClientCreateNamespaceReturnsResponse(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				createNamespaceResp: &proto.CreateNamespaceResponse{
@@ -571,8 +590,9 @@ func TestAdminClientPatchNamespaceReturnsResponse(t *testing.T) {
 			},
 		},
 	}
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: adminClient,
 		},
@@ -589,8 +609,9 @@ func TestAdminClientPatchNamespaceReturnsResponse(t *testing.T) {
 }
 
 func TestAdminClientDeleteNamespaceReturnsResponse(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				deleteNamespaceResp: &proto.DeleteNamespaceResponse{
@@ -615,8 +636,9 @@ func TestAdminClientDeleteNamespaceReturnsResponse(t *testing.T) {
 }
 
 func TestAdminClientListNamespacesReturnsResponse(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				listNamespacesResp: &proto.ListNamespacesResponse{
@@ -645,8 +667,9 @@ func TestAdminClientListNamespacesReturnsResponse(t *testing.T) {
 }
 
 func TestAdminClientGetNamespaceReturnsResponse(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{
 			adminClient: &mockAdminRpcClient{
 				getNamespaceResp: &proto.GetNamespaceResponse{
@@ -678,63 +701,64 @@ func TestAdminClientSplitShard(t *testing.T) {
 	adminClient := &mockAdminRpcClient{
 		splitShardResp: &proto.SplitShardResponse{LeftChildShard: 2, RightChildShard: 3},
 	}
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr:  "admin-addr",
+		errors:     testAdminErrors,
 		clientPool: &mockAdminClientPool{adminClient: adminClient},
 	}
 
-	result := admin.SplitShard(context.Background(), "ns", 1, nil)
-	require.NoError(t, result.Error)
-	assert.EqualValues(t, 2, result.LeftChildShardId)
-	assert.EqualValues(t, 3, result.RightChildShardId)
+	left, right, err := admin.SplitShard(context.Background(), "ns", 1, nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, left)
+	assert.EqualValues(t, 3, right)
 	assert.Equal(t, "ns", adminClient.splitShardReq.GetNamespace())
 	assert.EqualValues(t, 1, adminClient.splitShardReq.GetShard())
 	assert.Nil(t, adminClient.splitShardReq.SplitPoint)
 
 	splitPoint := uint32(1000)
-	result = admin.SplitShard(context.Background(), "ns", 1, &splitPoint)
-	require.NoError(t, result.Error)
+	_, _, err = admin.SplitShard(context.Background(), "ns", 1, &splitPoint)
+	require.NoError(t, err)
 	require.NotNil(t, adminClient.splitShardReq.SplitPoint)
 	assert.Equal(t, splitPoint, adminClient.splitShardReq.GetSplitPoint())
 }
 
 func TestAdminClientSplitShardFailsOnServerError(t *testing.T) {
-	admin := &adminClientImpl{
+	admin := &AdminClient{
 		adminAddr: "admin-addr",
+		errors:    testAdminErrors,
 		clientPool: &mockAdminClientPool{adminClient: &mockAdminRpcClient{
 			splitShardErr: grpcstatus.Error(codes.PermissionDenied, "forbidden"),
 		}},
 	}
 
-	result := admin.SplitShard(context.Background(), "ns", 1, nil)
-	assert.ErrorIs(t, result.Error, ErrUnauthorized)
-	assert.Zero(t, result.LeftChildShardId)
-	assert.Zero(t, result.RightChildShardId)
+	left, right, err := admin.SplitShard(context.Background(), "ns", 1, nil)
+	assert.ErrorIs(t, err, testAdminErrors.Unauthorized)
+	assert.Zero(t, left)
+	assert.Zero(t, right)
 }
 
 func TestNewAdminClient(t *testing.T) {
-	admin, err := NewAdminClient("localhost:6651", nil, nil)
-	require.NoError(t, err)
+	admin := NewAdminClient("localhost:6651", nil, nil, testAdminErrors)
 	assert.NoError(t, admin.Close())
 }
 
 func TestWrapAdminErrorPreservesCause(t *testing.T) {
 	cause := grpcstatus.Error(codes.InvalidArgument, "invalid request")
 
-	err := mapAdminError(cause)
+	err := (&AdminClient{errors: testAdminErrors}).mapError(cause)
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUnknown)
+	assert.ErrorIs(t, err, testAdminErrors.Unknown)
 	assert.True(t, errors.Is(err, cause))
 }
 
 func TestWrapAdminErrorWithoutCause(t *testing.T) {
-	assert.Same(t, ErrUnauthorized, wrapAdminError(ErrUnauthorized, nil))
+	assert.Same(t, testAdminErrors.Unauthorized, wrapAdminError(testAdminErrors.Unauthorized, nil))
 }
 
 func TestAdminErrorWithoutCause(t *testing.T) {
-	err := &adminError{kind: ErrUnauthenticated}
+	err := &adminError{kind: testAdminErrors.Unauthenticated}
 	assert.Equal(t, "unauthenticated", err.Error())
-	assert.ErrorIs(t, err, ErrUnauthenticated)
+	assert.ErrorIs(t, err, testAdminErrors.Unauthenticated)
 	assert.NoError(t, errors.Unwrap(err))
 }

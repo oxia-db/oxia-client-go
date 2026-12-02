@@ -19,8 +19,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/oxia-db/oxia-client-go"
+	"github.com/oxia-db/oxia-client-go/auth"
 )
 
 func TestClientWithDialResolver(t *testing.T) {
@@ -65,4 +67,29 @@ func (*staticResolver) Scheme() string { return "static" }
 
 func (r *staticResolver) Resolve(_ string, updater oxia.AddressUpdater) {
 	_ = updater([]string{r.address})
+}
+
+func TestClientOptions(t *testing.T) {
+	server, err := newStandalone(t, newConfig())
+	require.NoError(t, err)
+
+	for _, option := range []oxia.ClientOption{
+		oxia.WithMeterProvider(noop.NewMeterProvider()),
+		oxia.WithGlobalMeterProvider(),
+		oxia.WithMaxRequestsPerBatch(10),
+		oxia.WithAuthentication(auth.NewTokenAuthenticationWithToken("token", false)),
+	} {
+		client, err := oxia.NewSyncClient(server.ServiceAddr(), option)
+		require.NoError(t, err)
+		assert.NoError(t, client.Close())
+	}
+
+	_, err = oxia.NewSyncClient(server.ServiceAddr(), oxia.WithTLS(nil))
+	assert.ErrorIs(t, err, oxia.ErrInvalidOptionTLS)
+}
+
+func TestNewAdminClient(t *testing.T) {
+	admin, err := oxia.NewAdminClient("localhost:6651", nil, nil)
+	require.NoError(t, err)
+	assert.NoError(t, admin.Close())
 }

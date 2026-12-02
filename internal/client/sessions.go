@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package client
 
 import (
 	"context"
@@ -34,9 +34,9 @@ import (
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
-func newSessions(ctx context.Context, shardManager shard.Manager, rpcProvider rpc.Provider, options clientOptions) *sessions {
+func newSessions(ctx context.Context, shardManager shard.Manager, rpcProvider rpc.Provider, options Options) *sessions {
 	s := &sessions{
-		clientIdentity:  options.identity,
+		clientIdentity:  options.Identity,
 		ctx:             ctx,
 		shardManager:    shardManager,
 		rpcProvider:     rpcProvider,
@@ -44,7 +44,7 @@ func newSessions(ctx context.Context, shardManager shard.Manager, rpcProvider rp
 		clientOpts:      options,
 		log: slog.With(
 			slog.String("component", "oxia-session-manager"),
-			slog.String("client-identity", options.identity),
+			slog.String("client-identity", options.Identity),
 		),
 	}
 	s.sessionsCtx, s.cancelSessions = context.WithCancel(ctx)
@@ -71,7 +71,7 @@ type sessions struct {
 	rpcProvider     rpc.Provider
 	sessionsByShard map[int64]*clientSession
 	log             *slog.Logger
-	clientOpts      clientOptions
+	clientOpts      Options
 }
 
 // executeWithSessionId invokes the callback with the shard that shardForKey
@@ -301,12 +301,12 @@ func (cs *clientSession) createSession() error {
 		// on it anymore
 		return backoff.Permanent(constant.ErrShardNotFound)
 	}
-	ctx, cancel := context.WithTimeout(cs.ctx, cs.sessions.clientOpts.requestTimeout)
+	ctx, cancel := context.WithTimeout(cs.ctx, cs.sessions.clientOpts.RequestTimeout)
 	defer cancel()
 	createSessionResponse, err := cs.sessions.rpcProvider.CreateSession(ctx, cs.leader(), &proto.CreateSessionRequest{
 		Shard:            cs.shardId,
 		ClientIdentity:   cs.sessions.clientIdentity,
-		SessionTimeoutMs: uint32(cs.sessions.clientOpts.sessionTimeout.Milliseconds()),
+		SessionTimeoutMs: uint32(cs.sessions.clientOpts.SessionTimeout.Milliseconds()),
 	})
 	if err != nil {
 		return err
@@ -379,7 +379,7 @@ func (cs *clientSession) leader() string {
 func (cs *clientSession) Close() error {
 	cs.cancel()
 
-	ctx, cancel := context.WithTimeout(cs.sessions.ctx, cs.sessions.clientOpts.requestTimeout)
+	ctx, cancel := context.WithTimeout(cs.sessions.ctx, cs.sessions.clientOpts.RequestTimeout)
 	defer cancel()
 
 	if _, err := cs.sessions.rpcProvider.CloseSession(ctx, cs.leader(), &proto.CloseSessionRequest{
@@ -403,7 +403,7 @@ func (cs *clientSession) keepAlive(backOff backoff.BackOff) error {
 	cs.Unlock()
 	cs.sessions.Unlock()
 
-	tickTime := cs.sessions.clientOpts.sessionKeepAliveTicker
+	tickTime := cs.sessions.clientOpts.SessionKeepAliveTicker
 	if tickTime < 2*time.Second {
 		tickTime = 2 * time.Second
 	}

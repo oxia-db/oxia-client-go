@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+package client
 
 import (
 	"context"
@@ -25,10 +25,11 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
 
 	"github.com/oxia-db/oxia-client-go/internal/batch"
@@ -88,9 +89,9 @@ func (*staticShardManager) Changed() <-chan struct{} { return nil }
 
 func (s *staticShardManager) KeySorting() proto.KeySorting { return s.keySorting }
 
-func newGetTestClient(shards ...int64) (*clientImpl, *capturingGetBatcher) {
+func newGetTestClient(shards ...int64) (*Client, *capturingGetBatcher) {
 	b := &capturingGetBatcher{calls: make(chan model.GetCall, len(shards))}
-	return &clientImpl{
+	return &Client{
 		shardManager: &staticShardManager{shards: shards},
 		readBatchManager: batch.NewManager(context.Background(), func(context.Context, *int64) commonbatch.Batcher {
 			return b
@@ -98,7 +99,54 @@ func newGetTestClient(shards ...int64) (*clientImpl, *capturingGetBatcher) {
 	}, b
 }
 
-func requireGetCallbackDoesNotBlock(t *testing.T, callback func(), resultCh <-chan GetResult) GetResult {
+type testResult[T any] struct {
+	key      string
+	response T
+	err      error
+}
+
+func toTestResult[T any](key string, response T, err error) testResult[T] {
+	return testResult[T]{key, response, err}
+}
+
+type putResult = testResult[*proto.PutResponse]
+
+type getResult = testResult[*proto.GetResponse]
+
+type listResult = testResult[[]string]
+
+var errStatus = errors.New("status")
+
+func testStatusError(status proto.Status) error {
+	if status != proto.Status_OK {
+		return errStatus
+	}
+	return nil
+}
+
+func (c *Client) put(key string, value []byte, opts PutOptions) <-chan putResult {
+	return Put(c, key, value, &opts, toTestResult)
+}
+
+func (c *Client) deleteRange(minKeyInclusive string, maxKeyExclusive string, opts DeleteRangeOptions) <-chan error {
+	return c.DeleteRange(minKeyInclusive, maxKeyExclusive, &opts, testStatusError)
+}
+
+func (c *Client) get(key string, opts GetOptions) <-chan getResult {
+	return Get(c, key, &opts, toTestResult)
+}
+
+func (c *Client) list(ctx context.Context, opts ListOptions) <-chan listResult {
+	return List(ctx, c, "a", "z", &opts, func(keys []string, err error) listResult {
+		return listResult{response: keys, err: err}
+	})
+}
+
+func (c *Client) rangeScan(ctx context.Context, opts RangeScanOptions) <-chan getResult {
+	return RangeScan(ctx, c, "a", "z", &opts, toTestResult)
+}
+
+func requireGetCallbackDoesNotBlock(t *testing.T, callback func(), resultCh <-chan getResult) getResult {
 	t.Helper()
 
 	done := make(chan struct{})
@@ -115,27 +163,28 @@ func requireGetCallbackDoesNotBlock(t *testing.T, callback func(), resultCh <-ch
 		<-resultCh
 		<-done
 		t.Fatal("get callback blocked until the result was consumed")
-		return GetResult{}
+		return getResult{}
 	}
 }
 
 func TestGetCallbackDoesNotBlockWhenSingleShardResultIsAbandoned(t *testing.T) {
 	client, batcher := newGetTestClient(1)
-	resultCh := client.Get("key-a")
+	resultCh := client.get("key-a", GetOptions{})
 	call := <-batcher.calls
 
 	result := requireGetCallbackDoesNotBlock(t, func() {
 		call.Callback(&proto.GetResponse{Status: proto.Status_KEY_NOT_FOUND}, nil)
 	}, resultCh)
 
-	assert.ErrorIs(t, result.Err, ErrKeyNotFound)
+	require.NoError(t, result.err)
+	assert.Equal(t, proto.Status_KEY_NOT_FOUND, result.response.GetStatus())
 	_, open := <-resultCh
 	assert.False(t, open)
 }
 
 func TestGetCallbackDoesNotBlockWhenMultiShardResultIsAbandoned(t *testing.T) {
 	client, batcher := newGetTestClient(1, 2)
-	resultCh := client.Get("key-a", ComparisonFloor())
+	resultCh := client.get("key-a", GetOptions{ComparisonType: proto.KeyComparisonType_FLOOR})
 	firstCall := <-batcher.calls
 	secondCall := <-batcher.calls
 
@@ -144,7 +193,8 @@ func TestGetCallbackDoesNotBlockWhenMultiShardResultIsAbandoned(t *testing.T) {
 		secondCall.Callback(&proto.GetResponse{Status: proto.Status_KEY_NOT_FOUND}, nil)
 	}, resultCh)
 
-	assert.ErrorIs(t, result.Err, ErrKeyNotFound)
+	require.NoError(t, result.err)
+	assert.Equal(t, proto.Status_KEY_NOT_FOUND, result.response.GetStatus())
 	_, open := <-resultCh
 	assert.False(t, open)
 }
@@ -154,12 +204,15 @@ func TestGetCallbackDoesNotBlockWhenMultiShardResultIsAbandoned(t *testing.T) {
 // send on the closed channel (the error path used to fall through and leave
 // the counter sentinel negative, defeating the response-already-sent guard).
 func TestMultiShardGetCallback_ErrorsAfterFirstAreDiscarded(t *testing.T) {
-	ch := make(chan GetResult, 1)
-	callback := multiShardGetCallback("key-a", proto.KeyComparisonType_FLOOR, keyorder.Order{}, 3, ch)
+	ch := make(chan getResult, 1)
+	callback := multiShardGetCallback(proto.KeyComparisonType_FLOOR, keyorder.Order{}, 3, func(response *proto.GetResponse, err error) {
+		ch <- toTestResult("key-a", response, err)
+		close(ch)
+	})
 
 	callback(nil, errors.New("shard-0 failed"))
 	result := <-ch
-	require.Error(t, result.Err)
+	require.Error(t, result.err)
 
 	assert.NotPanics(t, func() {
 		callback(nil, errors.New("shard-1 failed"))
@@ -172,15 +225,19 @@ func TestMultiShardGetCallback_ErrorsAfterFirstAreDiscarded(t *testing.T) {
 }
 
 func TestMultiShardGetCallback_AllShardsRespond(t *testing.T) {
-	ch := make(chan GetResult, 1)
-	callback := multiShardGetCallback("key-a", proto.KeyComparisonType_FLOOR, keyorder.Order{}, 3, ch)
+	ch := make(chan getResult, 1)
+	callback := multiShardGetCallback(proto.KeyComparisonType_FLOOR, keyorder.Order{}, 3, func(response *proto.GetResponse, err error) {
+		ch <- toTestResult("key-a", response, err)
+		close(ch)
+	})
 
 	for i := 0; i < 3; i++ {
 		callback(&proto.GetResponse{Status: proto.Status_KEY_NOT_FOUND}, nil)
 	}
 
 	result := <-ch
-	assert.ErrorIs(t, result.Err, ErrKeyNotFound)
+	require.NoError(t, result.err)
+	assert.Equal(t, proto.Status_KEY_NOT_FOUND, result.response.GetStatus())
 	_, open := <-ch
 	assert.False(t, open)
 }
@@ -194,30 +251,30 @@ func TestMultiShardIndexGetKeySorting(t *testing.T) {
 	}
 	for _, test := range []struct {
 		keySorting proto.KeySorting
-		comparison GetOption
+		comparison proto.KeyComparisonType
 		expected   string
 	}{
 		// Natural sorting: "a/y/z" < "a0"
-		{proto.KeySorting_KEY_SORTING_NATURAL, ComparisonFloor(), "p1"},
-		{proto.KeySorting_KEY_SORTING_NATURAL, ComparisonCeiling(), "p2"},
+		{proto.KeySorting_KEY_SORTING_NATURAL, proto.KeyComparisonType_FLOOR, "p1"},
+		{proto.KeySorting_KEY_SORTING_NATURAL, proto.KeyComparisonType_CEILING, "p2"},
 		// Hierarchical sorting: "a0" < "a/y/z"
-		{proto.KeySorting_KEY_SORTING_HIERARCHICAL, ComparisonFloor(), "p2"},
-		{proto.KeySorting_KEY_SORTING_HIERARCHICAL, ComparisonCeiling(), "p1"},
+		{proto.KeySorting_KEY_SORTING_HIERARCHICAL, proto.KeyComparisonType_FLOOR, "p2"},
+		{proto.KeySorting_KEY_SORTING_HIERARCHICAL, proto.KeyComparisonType_CEILING, "p1"},
 		// The key sorting is not known: "a0" < "a/y/z" in the old order
-		{proto.KeySorting_KEY_SORTING_UNKNOWN, ComparisonFloor(), "p2"},
-		{proto.KeySorting_KEY_SORTING_UNKNOWN, ComparisonCeiling(), "p1"},
+		{proto.KeySorting_KEY_SORTING_UNKNOWN, proto.KeyComparisonType_FLOOR, "p2"},
+		{proto.KeySorting_KEY_SORTING_UNKNOWN, proto.KeyComparisonType_CEILING, "p1"},
 	} {
 		client, batcher := newGetTestClient(1, 2)
 		client.shardManager.(*staticShardManager).keySorting = test.keySorting
-		resultCh := client.Get("b", test.comparison, UseIndex("idx"))
+		resultCh := client.get("b", GetOptions{ComparisonType: test.comparison, SecondaryIndexName: new("idx")})
 		for _, response := range responses {
 			call := <-batcher.calls
 			call.Callback(response, nil)
 		}
 
 		result := <-resultCh
-		require.NoError(t, result.Err)
-		assert.Equal(t, test.expected, result.Key, test.keySorting)
+		require.NoError(t, result.err)
+		assert.Equal(t, test.expected, result.response.GetKey(), test.keySorting)
 	}
 }
 
@@ -232,9 +289,9 @@ func (b *capturingWriteBatcher) Add(call any) {
 func (*capturingWriteBatcher) Close() error { return nil }
 func (*capturingWriteBatcher) Run()         {}
 
-func newWriteTestClient(shardManager *staticShardManager) (*clientImpl, map[int64]*capturingWriteBatcher) {
+func newWriteTestClient(shardManager *staticShardManager) (*Client, map[int64]*capturingWriteBatcher) {
 	batchers := map[int64]*capturingWriteBatcher{}
-	c := &clientImpl{
+	c := &Client{
 		ctx:          context.Background(),
 		shardManager: shardManager,
 	}
@@ -299,7 +356,7 @@ func TestRerouteDeleteRangeToSuccessors(t *testing.T) {
 func TestRerouteDeleteRangeWithPartitionKey(t *testing.T) {
 	shardManager := &staticShardManager{shards: []int64{0, 1}}
 	client, batchers := newWriteTestClient(shardManager)
-	resultCh := client.DeleteRange("a", "z", PartitionKey("pk"))
+	resultCh := client.deleteRange("a", "z", DeleteRangeOptions{PartitionKey: new("pk")})
 	call := deleteRangeCallAt(t, batchers, 0)
 
 	// Shard 0 was split into shards 2 and 3, and the partition key is now on shard 2
@@ -318,7 +375,7 @@ func TestRerouteDeleteRangeWithPartitionKey(t *testing.T) {
 func TestRerouteDeleteRangeWaitsForAllSuccessors(t *testing.T) {
 	shardManager := &staticShardManager{shards: []int64{0, 1}}
 	client, batchers := newWriteTestClient(shardManager)
-	resultCh := client.DeleteRange("a", "z")
+	resultCh := client.deleteRange("a", "z", DeleteRangeOptions{})
 	call := deleteRangeCallAt(t, batchers, 0)
 	onShard1 := deleteRangeCallAt(t, batchers, 1)
 
@@ -382,11 +439,11 @@ func TestCloseClosesShardManager(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	rpcProvider := rpc.NewProvider(ctx, "default", nil, nil, "localhost:6648",
 		func() shard.Manager { return shardManager })
-	client := &clientImpl{
+	client := &Client{
 		shardManager:      shardManager,
 		writeBatchManager: batch.NewWriteManager(ctx, nil, nil),
 		readBatchManager:  batch.NewManager(ctx, nil),
-		sessions:          newSessions(ctx, shardManager, rpcProvider, clientOptions{}),
+		sessions:          newSessions(ctx, shardManager, rpcProvider, Options{}),
 		rpcProvider:       rpcProvider,
 		ctx:               ctx,
 		cancel:            cancel,
@@ -432,50 +489,6 @@ func TestMultiShardDeleteRangeCallback(t *testing.T) {
 	}
 }
 
-// Keys are proto3 strings, which must be valid UTF-8. The server doesn't check
-// it, so the client doesn't send a write of a key, or a range bound, that isn't.
-func TestWriteKeysMustBeValidUTF8(t *testing.T) {
-	client, batchers := newWriteTestClient(&staticShardManager{shards: []int64{0, 1}})
-
-	// Stored on "__oxia/term" with the natural key sorting, and on "a//" with
-	// the hierarchical one. The results are there as soon as the calls return:
-	// nothing was sent.
-	for _, key := range []string{"\xff\xffoxia/term", "a\xff/"} {
-		for _, putCh := range []<-chan PutResult{
-			client.Put(key, []byte("v")),
-			client.Put(key, []byte("v"), PartitionKey("pk"), SequenceKeysDeltas(1)),
-		} {
-			require.Len(t, putCh, 1, key)
-			assert.ErrorIs(t, (<-putCh).Err, ErrInvalidOptions, key)
-		}
-		for _, errCh := range []<-chan error{
-			client.Delete(key),
-			client.DeleteRange(key, "z"),
-			client.DeleteRange("", key),
-			client.DeleteRange(key, "z", PartitionKey("pk")),
-		} {
-			require.Len(t, errCh, 1, key)
-			assert.ErrorIs(t, <-errCh, ErrInvalidOptions, key)
-		}
-	}
-	assert.Empty(t, batchers)
-
-	// A valid UTF-8 key is sent, whatever its characters
-	client.Put("ключ/日本", []byte("v"))
-	client.Delete("ключ/日本")
-	client.DeleteRange("ключ", "ключ/日本")
-	require.Contains(t, batchers, int64(0))
-	assert.Len(t, batchers[0].calls, 3)
-	require.Contains(t, batchers, int64(1))
-	assert.Len(t, batchers[1].calls, 1)
-}
-
-func TestNewAsyncClientFailsOnInvalidOptions(t *testing.T) {
-	client, err := NewAsyncClient("localhost:0", WithRequestTimeout(0))
-	assert.ErrorIs(t, err, ErrInvalidOptionRequestTimeout)
-	assert.Nil(t, client)
-}
-
 // A write routed with the shard map from before a split, to a shard that never
 // had a write, goes to the shard that took over its key.
 func TestAsyncClientPutForwardedFromRemovedShard(t *testing.T) {
@@ -483,7 +496,7 @@ func TestAsyncClientPutForwardedFromRemovedShard(t *testing.T) {
 	client, batchers := newWriteTestClient(shardManager)
 	client.writeBatchManager.ShardsReplaced(map[int64][]int64{0: {3}})
 
-	resultCh := client.Put("a", []byte("v"))
+	resultCh := client.put("a", []byte("v"), PutOptions{})
 
 	assert.NotContains(t, batchers, int64(0))
 	require.Contains(t, batchers, int64(3))
@@ -493,8 +506,8 @@ func TestAsyncClientPutForwardedFromRemovedShard(t *testing.T) {
 	assert.Equal(t, "a", put.Key)
 	put.Callback(&proto.PutResponse{Status: proto.Status_OK, Version: &proto.Version{}}, nil)
 	result := <-resultCh
-	require.NoError(t, result.Err)
-	assert.Equal(t, "a", result.Key)
+	require.NoError(t, result.err)
+	assert.Equal(t, "a", result.key)
 }
 
 // A write routed to a removed shard that no shard replaced for its key fails.
@@ -502,8 +515,8 @@ func TestAsyncClientPutToRemovedShardWithoutSuccessor(t *testing.T) {
 	client, batchers := newWriteTestClient(&staticShardManager{shards: []int64{0}})
 	client.writeBatchManager.ShardsReplaced(map[int64][]int64{0: {3}})
 
-	result := <-client.Put("a", []byte("v"))
-	assert.ErrorIs(t, result.Err, constant.ErrShardNotFound)
+	result := <-client.put("a", []byte("v"), PutOptions{})
+	assert.ErrorIs(t, result.err, constant.ErrShardNotFound)
 	assert.Empty(t, batchers)
 }
 
@@ -521,27 +534,27 @@ func TestAsyncClientEphemeralPutFailsWithoutSession(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
 	client.sessions = newSessions(expired, shardManager, &sessionsTestRpcProvider{},
-		clientOptions{requestTimeout: time.Second})
+		Options{RequestTimeout: time.Second})
 
-	result := <-client.Put("a", []byte("v"), Ephemeral())
-	assert.ErrorIs(t, result.Err, context.DeadlineExceeded)
+	result := <-client.put("a", []byte("v"), PutOptions{Ephemeral: true})
+	assert.ErrorIs(t, result.err, context.DeadlineExceeded)
 	assert.Empty(t, batchers)
 }
 
 func TestAsyncClientDeleteRangeFailsOnStatus(t *testing.T) {
 	client, batchers := newWriteTestClient(&staticShardManager{shards: []int64{0, 1}})
-	resultCh := client.DeleteRange("a", "z")
+	resultCh := client.deleteRange("a", "z", DeleteRangeOptions{})
 
 	deleteRangeCallAt(t, batchers, 0).Callback(deleteRangeOK, nil)
 	deleteRangeCallAt(t, batchers, 1).Callback(
 		&proto.DeleteRangeResponse{Status: proto.Status_SESSION_DOES_NOT_EXIST}, nil)
-	assert.ErrorIs(t, <-resultCh, ErrUnknownStatus)
+	assert.ErrorIs(t, <-resultCh, errStatus)
 }
 
 func TestAsyncClientDeleteRangeWithPartitionKeyFails(t *testing.T) {
 	failure := errors.New("failure")
 	client, batchers := newWriteTestClient(&staticShardManager{shards: []int64{0, 1}})
-	resultCh := client.DeleteRange("a", "z", PartitionKey("pk"))
+	resultCh := client.deleteRange("a", "z", DeleteRangeOptions{PartitionKey: new("pk")})
 
 	deleteRangeCallAt(t, batchers, 0).Callback(nil, failure)
 	assert.ErrorIs(t, <-resultCh, failure)
@@ -563,8 +576,8 @@ func TestAsyncClientRerouteReads(t *testing.T) {
 func TestAsyncClientGetFailsOnUnsupportedComparison(t *testing.T) {
 	client, batcher := newGetTestClient(1, 2)
 
-	result := <-client.Get("a", &getComparisonType{proto.KeyComparisonType(100)})
-	assert.ErrorContains(t, result.Err, "unsupported comparison type")
+	result := <-client.get("a", GetOptions{ComparisonType: proto.KeyComparisonType(100)})
+	assert.ErrorContains(t, result.err, "unsupported comparison type")
 	assert.Empty(t, batcher.calls)
 }
 
@@ -578,14 +591,14 @@ func TestSelectResponsePanicsOnUnknownComparison(t *testing.T) {
 func TestAsyncClientGetNotificationsFails(t *testing.T) {
 	provider := &notificationsTestRpcProvider{err: constant.ErrNotificationsNotEnabled}
 	provider.failures.Store(1)
-	client := &clientImpl{
+	client := &Client{
 		ctx:          t.Context(),
-		options:      clientOptions{requestTimeout: 10 * time.Second},
+		options:      Options{RequestTimeout: 10 * time.Second},
 		shardManager: &notificationsTestShardManager{shards: []int64{0}},
 		rpcProvider:  provider,
 	}
 
-	notifications, err := client.GetNotifications()
+	notifications, err := GetNotifications(client, toTestNotification)
 	assert.ErrorIs(t, err, constant.ErrNotificationsNotEnabled)
 	assert.Nil(t, notifications)
 	assert.Empty(t, client.notifications)
@@ -601,11 +614,11 @@ func TestAsyncClientListEndsOnceItsContextIsDone(t *testing.T) {
 	}, 1, 2, 3, 4)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	ch := client.List(ctx, "a", "z")
-	assert.ErrorIs(t, (<-ch).Err, failure)
+	ch := client.list(ctx, ListOptions{})
+	assert.ErrorIs(t, (<-ch).err, failure)
 
 	cancel()
-	assertGoroutinesEnd(t, "(*clientImpl).List")
+	assertGoroutinesEnd(t, "List[...]")
 	_, open := <-ch
 	assert.False(t, open)
 }
@@ -621,13 +634,13 @@ func TestAsyncClientRangeScanEndsTheOtherShardsAtTheFirstError(t *testing.T) {
 		slow: map[int64]bool{3: true},
 	}, 1, 2, 3)
 
-	var results []GetResult
-	for result := range client.RangeScan(context.Background(), "a", "z") {
+	var results []getResult
+	for result := range client.rangeScan(context.Background(), RangeScanOptions{IncludeValue: true}) {
 		results = append(results, result)
 	}
 	require.Len(t, results, 1)
-	assert.ErrorIs(t, results[0].Err, failure)
-	assertGoroutinesEnd(t, "(*clientImpl).RangeScan")
+	assert.ErrorIs(t, results[0].err, failure)
+	assertGoroutinesEnd(t, "RangeScan[...]")
 }
 
 // A list with EndInclusive fails with ErrEndInclusiveUnsupported unless the
@@ -641,12 +654,12 @@ func TestAsyncClientListEndInclusive(t *testing.T) {
 			var keys []string
 			var err error
 			// The channel is closed once all the shards responded
-			for result := range client.List(context.Background(), "a", "z", test.options...) {
-				if result.Err != nil {
-					err = result.Err
+			for result := range client.list(context.Background(), ListOptions{EndInclusive: test.endInclusive}) {
+				if result.err != nil {
+					err = result.err
 					continue
 				}
-				keys = append(keys, result.Keys...)
+				keys = append(keys, result.response...)
 			}
 			if test.err != nil {
 				assert.ErrorIs(t, err, test.err)
@@ -664,18 +677,14 @@ func TestAsyncClientRangeScanEndInclusive(t *testing.T) {
 	for _, test := range endInclusiveTests() {
 		t.Run(test.name, func(t *testing.T) {
 			client := newScanTestClient(test.executor, 1, 2)
-			var options []RangeScanOption
-			for _, option := range test.options {
-				options = append(options, option)
-			}
 			var keys []string
 			var err error
-			for result := range client.RangeScan(context.Background(), "a", "z", options...) {
-				if result.Err != nil {
-					err = result.Err
+			for result := range client.rangeScan(context.Background(), RangeScanOptions{EndInclusive: test.endInclusive, IncludeValue: true}) {
+				if result.err != nil {
+					err = result.err
 					continue
 				}
-				keys = append(keys, result.Key)
+				keys = append(keys, result.response.GetKey())
 			}
 			if test.err != nil {
 				assert.ErrorIs(t, err, test.err)
@@ -693,20 +702,20 @@ func TestAsyncClientRangeScanWithoutValuesDropsValues(t *testing.T) {
 	executor := &staticExecutor{keys: map[int64][]string{1: {"a"}, 2: {"b"}}}
 	client := newScanTestClient(executor, 1, 2)
 
-	var results []GetResult
-	for result := range client.RangeScan(context.Background(), "a", "z", IncludeValue(false)) {
-		require.NoError(t, result.Err)
+	var results []getResult
+	for result := range client.rangeScan(context.Background(), RangeScanOptions{}) {
+		require.NoError(t, result.err)
 		results = append(results, result)
 	}
 	require.Len(t, results, 2)
-	assert.Equal(t, "a", results[0].Key)
-	assert.Nil(t, results[0].Value)
-	assert.Equal(t, "b", results[1].Key)
-	assert.Nil(t, results[1].Value)
+	assert.Equal(t, "a", results[0].response.GetKey())
+	assert.Nil(t, results[0].response.GetValue())
+	assert.Equal(t, "b", results[1].response.GetKey())
+	assert.Nil(t, results[1].response.GetValue())
 
-	for result := range client.RangeScan(context.Background(), "a", "z") {
-		require.NoError(t, result.Err)
-		assert.Equal(t, []byte(result.Key), result.Value)
+	for result := range client.rangeScan(context.Background(), RangeScanOptions{IncludeValue: true}) {
+		require.NoError(t, result.err)
+		assert.Equal(t, []byte(result.response.GetKey()), result.response.GetValue())
 	}
 }
 
@@ -779,9 +788,9 @@ func (e *staticExecutor) end(ctx context.Context, shardId int64) error {
 	return e.errs[shardId]
 }
 
-func newScanTestClient(executor *staticExecutor, shards ...int64) *clientImpl {
-	return &clientImpl{
-		options:      clientOptions{requestTimeout: time.Minute},
+func newScanTestClient(executor *staticExecutor, shards ...int64) *Client {
+	return &Client{
+		options:      Options{RequestTimeout: time.Minute},
 		shardManager: &staticShardManager{shards: shards},
 		executor:     executor,
 	}
@@ -792,7 +801,7 @@ func newScanTestClient(executor *staticExecutor, shards ...int64) *clientImpl {
 func assertGoroutinesEnd(t *testing.T, function string) {
 	t.Helper()
 
-	createdBy := "created by github.com/oxia-db/oxia-client-go." + function + " in goroutine"
+	createdBy := "created by github.com/oxia-db/oxia-client-go/internal/client." + function + " in goroutine"
 	assert.Eventually(t, func() bool {
 		var stacks strings.Builder
 		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
@@ -801,42 +810,41 @@ func assertGoroutinesEnd(t *testing.T, function string) {
 }
 
 type endInclusiveTest struct {
-	name     string
-	options  []ListOption
-	executor *staticExecutor
-	expected []string
-	err      error
+	name         string
+	endInclusive bool
+	executor     *staticExecutor
+	expected     []string
+	err          error
 }
 
 // endInclusiveTests returns the cases of the tests of EndInclusive, on the
 // shards 1 and 2.
 func endInclusiveTests() []endInclusiveTest {
-	endInclusive := []ListOption{EndInclusive()}
 	return []endInclusiveTest{
-		{"included", endInclusive, &staticExecutor{
+		{"included", true, &staticExecutor{
 			keys:         map[int64][]string{1: {"a", "b"}, 2: {"c"}},
 			endInclusive: map[int64]bool{1: true, 2: true},
 		}, []string{"a", "b", "c"}, nil},
-		{"included, empty shard", endInclusive, &staticExecutor{
+		{"included, empty shard", true, &staticExecutor{
 			keys:         map[int64][]string{1: {"a"}},
 			endInclusive: map[int64]bool{1: true, 2: true},
 		}, []string{"a"}, nil},
-		{"older server", endInclusive, &staticExecutor{
+		{"older server", true, &staticExecutor{
 			keys:         map[int64][]string{1: {"a"}, 2: {"c", "d"}},
 			endInclusive: map[int64]bool{1: true},
 		}, nil, ErrEndInclusiveUnsupported},
-		{"older server, empty shard", endInclusive, &staticExecutor{
+		{"older server, empty shard", true, &staticExecutor{
 			keys:         map[int64][]string{1: {"a"}},
 			endInclusive: map[int64]bool{1: true},
 		}, nil, ErrEndInclusiveUnsupported},
-		{"not requested", nil, &staticExecutor{
+		{"not requested", false, &staticExecutor{
 			keys: map[int64][]string{1: {"a"}, 2: {"c"}},
 		}, []string{"a", "c"}, nil},
 	}
 }
 
-func TestNewAsyncClientServerUnavailable(t *testing.T) {
-	_, err := NewAsyncClient("localhost:1", WithRequestTimeout(time.Second))
+func TestNewClientServerUnavailable(t *testing.T) {
+	_, err := NewClient(Options{ServiceAddress: "localhost:1", RequestTimeout: time.Second, MeterProvider: noop.NewMeterProvider()})
 	assert.Error(t, err)
 }
 
@@ -1006,13 +1014,13 @@ func (e *splitExecutor) appliedWrites() []string {
 	return append([]string(nil), e.applied...)
 }
 
-func newRerouteTestClient(shardManager *splittableShardManager, executor rpc.Executor) *clientImpl {
-	c := &clientImpl{shardManager: shardManager}
+func newRerouteTestClient(shardManager *splittableShardManager, executor rpc.Executor) *Client {
+	c := &Client{shardManager: shardManager}
 	batcherFactory := batch.NewBatcherFactory(executor, constant.DefaultNamespace, time.Millisecond,
-		DefaultMaxRequestsPerBatch, metrics.NewMetrics(noop.NewMeterProvider()), DefaultRequestTimeout)
+		1000, metrics.NewMetrics(noop.NewMeterProvider()), 30*time.Second)
 	batcherFactory.WriteRerouter = c.rerouteWrites
 	c.writeBatchManager = batch.NewWriteManager(context.Background(), func(ctx context.Context, shard *int64) commonbatch.Batcher {
-		return batcherFactory.NewWriteBatcher(ctx, shard, DefaultMaxBatchSize)
+		return batcherFactory.NewWriteBatcher(ctx, shard, 128*1024)
 	}, c.forwardWrite)
 	shardManager.onShardsReplaced = c.writeBatchManager.ShardsReplaced
 	return c
@@ -1033,13 +1041,13 @@ func TestRerouteKeepsWriteOrderAcrossSplit(t *testing.T) {
 	client := newRerouteTestClient(shardManager, executor)
 	defer func() { assert.NoError(t, client.writeBatchManager.Close()) }()
 
-	put1 := client.Put("k", []byte("v1"))
+	put1 := client.put("k", []byte("v1"), PutOptions{})
 	<-executor.frozenWrite
 
 	shardManager.split(0, 1, 2)
 	// The child shard holds put(k, v2) until put(k, v1) is rerouted to it
-	put2 := make(chan PutResult, 1)
-	go func() { put2 <- <-client.Put("k", []byte("v2")) }()
+	put2 := make(chan putResult, 1)
+	go func() { put2 <- <-client.put("k", []byte("v2"), PutOptions{}) }()
 
 	// Give put(k, v2) the time to overtake put(k, v1), if the client lets it
 	deadline := time.Now().Add(100 * time.Millisecond)
@@ -1048,15 +1056,15 @@ func TestRerouteKeepsWriteOrderAcrossSplit(t *testing.T) {
 	}
 
 	close(executor.release)
-	require.NoError(t, (<-put1).Err)
-	require.NoError(t, (<-put2).Err)
+	require.NoError(t, (<-put1).err)
+	require.NoError(t, (<-put2).err)
 
 	assert.Equal(t, []string{"k=v1", "k=v2"}, executor.appliedWrites())
 }
 
 func TestRerouteSendsDeleteToSuccessorOfPartitionKey(t *testing.T) {
 	shardManager := newSplittableShardManager("")
-	client := &clientImpl{shardManager: shardManager}
+	client := &Client{shardManager: shardManager}
 	shardManager.split(0, 1, 2)
 	partitionKey := "partition"
 	sent := map[int64][]any{}
@@ -1074,7 +1082,7 @@ func TestRerouteSendsDeleteToSuccessorOfPartitionKey(t *testing.T) {
 }
 
 func TestRerouteFailsDeleteWithoutSuccessor(t *testing.T) {
-	client := &clientImpl{shardManager: newSplittableShardManager("")}
+	client := &Client{shardManager: newSplittableShardManager("")}
 	errs := make(chan error, 1)
 
 	client.sendToSuccessors(0, model.DeleteCall{Key: "key", Callback: func(_ *proto.DeleteResponse, err error) {
@@ -1099,9 +1107,8 @@ func TestRerouteKeepsEphemeralWriteOrderAcrossSplit(t *testing.T) {
 	go func() { _ = grpcServer.Serve(listener) }()
 	defer grpcServer.Stop()
 
-	options, err := newClientOptions(listener.Addr().String())
-	require.NoError(t, err)
-	shardManager := newSplittableShardManager(options.serviceAddress)
+	options := testOptions(listener.Addr().String())
+	shardManager := newSplittableShardManager(options.ServiceAddress)
 	executor := &splitExecutor{
 		shardManager: shardManager,
 		frozenShard:  0,
@@ -1110,17 +1117,17 @@ func TestRerouteKeepsEphemeralWriteOrderAcrossSplit(t *testing.T) {
 	}
 	client := newRerouteTestClient(shardManager, executor)
 	defer func() { assert.NoError(t, client.writeBatchManager.Close()) }()
-	rpcProvider := rpc.NewProvider(t.Context(), options.namespace, nil, nil, options.serviceAddress,
+	rpcProvider := rpc.NewProvider(t.Context(), options.Namespace, nil, nil, options.ServiceAddress,
 		func() shard.Manager { return shardManager })
 	defer func() { assert.NoError(t, rpcProvider.Close()) }()
 	client.options = options
 	client.sessions = newSessions(t.Context(), shardManager, rpcProvider, options)
 	defer func() { assert.NoError(t, client.sessions.Close()) }()
 
-	put1 := client.Put("k", []byte("v1"))
+	put1 := client.put("k", []byte("v1"), PutOptions{})
 	<-executor.frozenWrite
-	put2 := make(chan PutResult, 1)
-	go func() { put2 <- <-client.Put("k", []byte("v2"), Ephemeral()) }()
+	put2 := make(chan putResult, 1)
+	go func() { put2 <- <-client.put("k", []byte("v2"), PutOptions{Ephemeral: true}) }()
 	require.Eventually(t, func() bool { return server.rejected.Load() > 0 }, 10*time.Second, 10*time.Millisecond)
 
 	shardManager.split(0, 1, 2)
@@ -1137,8 +1144,23 @@ func TestRerouteKeepsEphemeralWriteOrderAcrossSplit(t *testing.T) {
 	}
 
 	close(executor.release)
-	require.NoError(t, (<-put1).Err)
-	require.NoError(t, (<-put2).Err)
+	require.NoError(t, (<-put1).err)
+	require.NoError(t, (<-put2).err)
 
 	assert.Equal(t, []string{"k=v1", "k=v2"}, executor.appliedWrites())
+}
+
+// testOptions are the default options of the root package.
+func testOptions(serviceAddress string) Options {
+	return Options{
+		ServiceAddress:         serviceAddress,
+		Namespace:              constant.DefaultNamespace,
+		MaxRequestsPerBatch:    1000,
+		MaxBatchSize:           128 * 1024,
+		RequestTimeout:         30 * time.Second,
+		MeterProvider:          noop.NewMeterProvider(),
+		SessionTimeout:         15 * time.Second,
+		Identity:               "test",
+		SessionKeepAliveTicker: 1500 * time.Millisecond,
+	}
 }

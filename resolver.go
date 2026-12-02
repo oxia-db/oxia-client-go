@@ -17,7 +17,7 @@ package oxia
 import (
 	"errors"
 
-	"google.golang.org/grpc/resolver"
+	"github.com/oxia-db/oxia-client-go/internal/client"
 )
 
 // ServiceResolver resolves a service name to a set of network addresses.
@@ -48,48 +48,22 @@ type AddressUpdater func(addresses []string) error
 // WithDialResolver configures the client to use a custom ServiceResolver
 // for discovering server addresses.
 func WithDialResolver(sr ServiceResolver) ClientOption {
-	return clientOptionFunc(func(options clientOptions) (clientOptions, error) {
+	return clientOptionFunc(func(options client.Options) (client.Options, error) {
 		if sr == nil {
 			return options, errors.New("ServiceResolver must not be nil")
 		}
 		if sr.Scheme() == "" {
 			return options, errors.New("ServiceResolver.Scheme() must not be empty")
 		}
-		options.resolver = sr
+		options.Resolver = resolver{sr}
 		return options, nil
 	})
 }
 
-// grpcResolverBuilder adapts a ServiceResolver to the gRPC
-// resolver.Builder interface.
-type grpcResolverBuilder struct {
-	sr ServiceResolver
+type resolver struct {
+	ServiceResolver
 }
 
-func (b *grpcResolverBuilder) Build(
-	target resolver.Target,
-	cc resolver.ClientConn,
-	_ resolver.BuildOptions,
-) (resolver.Resolver, error) {
-	b.sr.Resolve(target.Endpoint(), func(addresses []string) error {
-		addrs := make([]resolver.Address, len(addresses))
-		for i, addr := range addresses {
-			addrs[i] = resolver.Address{Addr: addr}
-		}
-		return cc.UpdateState(resolver.State{Addresses: addrs})
-	})
-	return &grpcResolver{}, nil
+func (r resolver) Resolve(endpoint string, updater func(addresses []string) error) {
+	r.ServiceResolver.Resolve(endpoint, updater)
 }
-
-func (b *grpcResolverBuilder) Scheme() string {
-	return b.sr.Scheme()
-}
-
-// grpcResolver is a no-op resolver that satisfies the gRPC interface.
-// All address updates are pushed by the ServiceResolver via the updater
-// callback set up in Build.
-type grpcResolver struct{}
-
-func (*grpcResolver) ResolveNow(_ resolver.ResolveNowOptions) {}
-
-func (*grpcResolver) Close() {}

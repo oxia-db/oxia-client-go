@@ -28,7 +28,8 @@ type Result[T any] struct {
 	Value             T
 	Key               string
 	SecondaryIndexKey *string
-	Err               error
+	// The last result of the scan, which failed
+	Failed bool
 }
 
 type resultAndChannel[T any] struct {
@@ -51,7 +52,7 @@ func newResultAndChannel[T any](order keyorder.Order, r Result[T], ch chan Resul
 }
 
 // Merge sends the values of the results of all the channels to outCh, in order,
-// and closes it. It stops after the first result that has an error.
+// and closes it. It stops after the first result that failed.
 //
 // We do range scan on all the shards, and we need to always pick the lowest key
 // across all the shards. With an index, the shards return the records in the
@@ -75,7 +76,7 @@ func Merge[T any](order keyorder.Order, channels []chan Result[T], outCh chan T)
 
 		outCh <- r.result.Value
 
-		if r.result.Err != nil {
+		if r.result.Failed {
 			close(outCh)
 			return
 		}

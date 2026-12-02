@@ -12,13 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package oxia
+// Package client implements the client.
+package client
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/pkg/errors"
 	"go.uber.org/multierr"
@@ -38,73 +39,66 @@ import (
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
-type clientImpl struct {
+// ErrEndInclusiveUnsupported is the error of a List or a RangeScan whose
+// response, from an older server, leaves the end of the range out.
+var ErrEndInclusiveUnsupported = errors.New("the shard does not support an inclusive end of range")
+
+// Client implements the clients of the root package, which defines their API:
+// its operations convert their results with the functions they are passed.
+type Client struct {
 	sync.Mutex
-	options           clientOptions
+	options           Options
 	shardManager      shard.Manager
 	writeBatchManager *batch.WriteManager
 	readBatchManager  *batch.Manager
 	executor          rpc.Executor
 	sessions          *sessions
-	notifications     []*notifications
+	notifications     []io.Closer
 
 	rpcProvider rpc.Provider
 	ctx         context.Context
 	cancel      context.CancelFunc
 }
 
-// NewAsyncClient creates a new Oxia client with the async interface
-//
-// ServiceAddress is the target host:port of any Oxia server to bootstrap the client. It is used for establishing the
-// shard assignments. Ideally this should be a load-balanced endpoint.
-//
-// A list of ClientOption arguments can be passed to configure the Oxia client.
-// Example:
-//
-//	client, err := oxia.NewAsyncClient("my-oxia-service:6648", oxia.WithBatchLinger(10*time.Milliseconds))
-func NewAsyncClient(serviceAddress string, opts ...ClientOption) (AsyncClient, error) {
-	var err error
-	options, err := newClientOptions(serviceAddress, opts...)
-	if err != nil {
-		return nil, err
-	}
-
+// NewClient creates a client with the options, which must be valid.
+func NewClient(options Options) (*Client, error) {
 	var grpcDialOptions []grpc.DialOption
-	if options.resolver != nil {
-		grpcDialOptions = append(grpcDialOptions, grpc.WithResolvers(&grpcResolverBuilder{sr: options.resolver}))
+	if options.Resolver != nil {
+		grpcDialOptions = append(grpcDialOptions, grpc.WithResolvers(&grpcResolverBuilder{sr: options.Resolver}))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &clientImpl{
+	c := &Client{
 		options: options,
 		ctx:     ctx,
 		cancel:  cancel,
 	}
 
+	var err error
 	var shardManager shard.Manager
-	rpcProvider := rpc.NewProvider(ctx, options.namespace, options.tls, options.authentication, options.serviceAddress, func() shard.Manager {
+	rpcProvider := rpc.NewProvider(ctx, options.Namespace, options.TLS, options.Authentication, options.ServiceAddress, func() shard.Manager {
 		return shardManager
 	}, grpcDialOptions...)
 
 	batcherFactory := batch.NewBatcherFactory(
 		rpcProvider,
-		options.namespace,
-		options.batchLinger,
-		options.maxRequestsPerBatch,
-		metrics.NewMetrics(options.meterProvider),
-		options.requestTimeout)
+		options.Namespace,
+		options.BatchLinger,
+		options.MaxRequestsPerBatch,
+		metrics.NewMetrics(options.MeterProvider),
+		options.RequestTimeout)
 	batcherFactory.WriteRerouter = c.rerouteWrites
 	batcherFactory.ReadRerouter = c.rerouteReads
 	// The shard manager tells the write batchers when shards are replaced
 	c.writeBatchManager = batch.NewWriteManager(ctx, func(ctx context.Context, shard *int64) commonbatch.Batcher {
-		return batcherFactory.NewWriteBatcher(ctx, shard, options.maxBatchSize)
+		return batcherFactory.NewWriteBatcher(ctx, shard, options.MaxBatchSize)
 	}, c.forwardWrite)
 
-	if options.failureInjection.Contains(DizzyShardManager) {
-		shardManager, err = shard.NewDizzyManager(shard.NewStrategy(), rpcProvider, serviceAddress,
-			options.namespace, options.requestTimeout, c.writeBatchManager.ShardsReplaced)
+	if options.DizzyShardManager {
+		shardManager, err = shard.NewDizzyManager(shard.NewStrategy(), rpcProvider, options.ServiceAddress,
+			options.Namespace, options.RequestTimeout, c.writeBatchManager.ShardsReplaced)
 	} else {
-		shardManager, err = shard.NewManager(shard.NewStrategy(), rpcProvider, serviceAddress,
-			options.namespace, options.requestTimeout, c.writeBatchManager.ShardsReplaced)
+		shardManager, err = shard.NewManager(shard.NewStrategy(), rpcProvider, options.ServiceAddress,
+			options.Namespace, options.RequestTimeout, c.writeBatchManager.ShardsReplaced)
 	}
 	if err != nil {
 		cancel()
@@ -126,7 +120,7 @@ func NewAsyncClient(serviceAddress string, opts ...ClientOption) (AsyncClient, e
 // was removed from the shard map to the shards that replaced it, in their
 // original order. Those shards hold the calls issued after the shard map
 // changed until the removed shard has handed off all its calls.
-func (c *clientImpl) rerouteWrites(removedShardId int64, puts []model.PutCall, deletes []model.DeleteCall,
+func (c *Client) rerouteWrites(removedShardId int64, puts []model.PutCall, deletes []model.DeleteCall,
 	deleteRanges []model.DeleteRangeCall) {
 	for _, call := range model.InOpIndexOrder(puts, deletes, deleteRanges) {
 		c.sendToSuccessors(removedShardId, call, c.writeBatchManager.HandOff)
@@ -135,14 +129,14 @@ func (c *clientImpl) rerouteWrites(removedShardId int64, puts []model.PutCall, d
 
 // forwardWrite sends a call that was routed to a shard with the shard map from
 // before the shard was removed to the shards that replaced it.
-func (c *clientImpl) forwardWrite(removedShardId int64, call any) {
+func (c *Client) forwardWrite(removedShardId int64, call any) {
 	c.sendToSuccessors(removedShardId, call, c.writeBatchManager.Add)
 }
 
 // sendToSuccessors sends a call for a removed shard to the shard that replaced
 // it for the call's key, or, for a delete range without a partition key, to all
 // the shards that replaced it.
-func (c *clientImpl) sendToSuccessors(removedShardId int64, call any, send func(shardId int64, call any)) {
+func (c *Client) sendToSuccessors(removedShardId int64, call any, send func(shardId int64, call any)) {
 	var key string
 	var fail func(error)
 	switch call := call.(type) {
@@ -171,7 +165,7 @@ func (c *clientImpl) sendToSuccessors(removedShardId int64, call any, send func(
 // that was sent to a removed shard. The other shards got their own copy of the
 // delete range when it was issued, so it only goes to the shards that replaced
 // the removed one.
-func (c *clientImpl) sendDeleteRangeToSuccessors(removedShardId int64, call model.DeleteRangeCall,
+func (c *Client) sendDeleteRangeToSuccessors(removedShardId int64, call model.DeleteRangeCall,
 	send func(shardId int64, call any)) {
 	successors := c.shardManager.GetSuccessors(removedShardId)
 	if len(successors) == 0 {
@@ -213,14 +207,14 @@ func multiShardDeleteRangeCallback(numShards int,
 	}
 }
 
-func (c *clientImpl) rerouteReads(gets []model.GetCall) {
+func (c *Client) rerouteReads(gets []model.GetCall) {
 	for _, get := range gets {
 		shardId := c.shardManager.Get(get.PartitionKeyOrKey())
 		c.readBatchManager.Get(shardId).Add(get)
 	}
 }
 
-func (c *clientImpl) Close() error {
+func (c *Client) Close() error {
 	err := multierr.Combine(
 		c.sessions.Close(),
 		c.writeBatchManager.Close(),
@@ -234,53 +228,31 @@ func (c *clientImpl) Close() error {
 	return err
 }
 
-// validateKey checks that a key, or a key range bound, that a write sends is
-// valid UTF-8, as proto3 requires for strings. The server doesn't check it, and
-// its key encoders store a key that isn't on another key: e.g. with the natural
-// key sorting, "\xff\xffoxia/term" is stored on the internal key "__oxia/term".
-func validateKey(key string) error {
-	if !utf8.ValidString(key) {
-		return errors.Wrapf(ErrInvalidOptions, "key %q is not valid UTF-8", key)
-	}
-	return nil
-}
-
-func (c *clientImpl) Put(key string, value []byte, options ...PutOption) <-chan PutResult {
-	ch := make(chan PutResult, 1)
+// Put returns a channel that receives the result of the operation, and is then
+// closed: convert makes it from the key of the operation and its outcome.
+func Put[T any](c *Client, key string, value []byte, opts *PutOptions,
+	convert func(key string, response *proto.PutResponse, err error) T) <-chan T {
+	ch := make(chan T, 1)
 
 	callback := func(response *proto.PutResponse, err error) {
-		if err != nil {
-			ch <- PutResult{Err: err}
-		} else {
-			ch <- toPutResult(key, response)
-		}
+		ch <- convert(key, response, err)
 		close(ch)
-	}
-
-	if err := validateKey(key); err != nil {
-		callback(nil, err)
-		return ch
-	}
-	opts, err := newPutOptions(options)
-	if err != nil {
-		callback(nil, err)
-		return ch
 	}
 
 	putCall := model.PutCall{
 		Key:                key,
 		Value:              value,
-		ExpectedVersionId:  opts.expectedVersion,
-		SequenceKeysDeltas: opts.sequenceKeysDeltas,
-		PartitionKey:       opts.partitionKey,
-		CallContext:        opts.callContext,
+		ExpectedVersionId:  opts.ExpectedVersionId,
+		SequenceKeysDeltas: opts.SequenceKeysDeltas,
+		PartitionKey:       opts.PartitionKey,
+		CallContext:        opts.CallContext,
 		Callback:           callback,
-		SecondaryIndexes:   toSecondaryIndexes(opts.secondaryIndexes),
+		SecondaryIndexes:   opts.SecondaryIndexes,
 	}
-	if opts.ephemeral {
-		putCall.ClientIdentity = &c.options.identity
+	if opts.Ephemeral {
+		putCall.ClientIdentity = &c.options.Identity
 		c.sessions.executeWithSessionId(func() int64 {
-			return c.getShardForKey(key, opts)
+			return c.getShardForKey(key, opts.PartitionKey)
 		}, func(shardId int64, sessionId int64, err error) {
 			if err != nil {
 				callback(nil, err)
@@ -290,50 +262,40 @@ func (c *clientImpl) Put(key string, value []byte, options ...PutOption) <-chan 
 			c.writeBatchManager.Add(shardId, putCall)
 		})
 	} else {
-		c.writeBatchManager.Add(c.getShardForKey(key, opts), putCall)
+		c.writeBatchManager.Add(c.getShardForKey(key, opts.PartitionKey), putCall)
 	}
 	return ch
 }
 
-func (c *clientImpl) Delete(key string, options ...DeleteOption) <-chan error {
+// Delete returns a channel that receives the error of the operation, and is
+// then closed: toError makes it from the status of the response.
+func (c *Client) Delete(key string, opts *DeleteOptions, toError func(proto.Status) error) <-chan error {
 	ch := make(chan error, 1)
 	callback := func(response *proto.DeleteResponse, err error) {
 		if err != nil {
 			ch <- err
 		} else {
-			ch <- toDeleteResult(response)
+			ch <- toError(response.Status)
 		}
 		close(ch)
 	}
-	if err := validateKey(key); err != nil {
-		callback(nil, err)
-		return ch
-	}
-	opts := newDeleteOptions(options)
-	shardId := c.getShardForKey(key, opts)
-	c.writeBatchManager.Add(shardId, model.DeleteCall{
+	c.writeBatchManager.Add(c.getShardForKey(key, opts.PartitionKey), model.DeleteCall{
 		Key:               key,
-		ExpectedVersionId: opts.expectedVersion,
-		PartitionKey:      opts.partitionKey,
-		CallContext:       opts.callContext,
+		ExpectedVersionId: opts.ExpectedVersionId,
+		PartitionKey:      opts.PartitionKey,
+		CallContext:       opts.CallContext,
 		Callback:          callback,
 	})
 	return ch
 }
 
-func (c *clientImpl) DeleteRange(minKeyInclusive string, maxKeyExclusive string, options ...DeleteRangeOption) <-chan error {
+// DeleteRange returns a channel like the one of Delete.
+func (c *Client) DeleteRange(minKeyInclusive string, maxKeyExclusive string, opts *DeleteRangeOptions,
+	toError func(proto.Status) error) <-chan error {
 	ch := make(chan error, 1)
-	for _, bound := range []string{minKeyInclusive, maxKeyExclusive} {
-		if err := validateKey(bound); err != nil {
-			ch <- err
-			close(ch)
-			return ch
-		}
-	}
-	opts := newDeleteRangeOptions(options)
-	if opts.partitionKey != nil {
-		shardId := c.getShardForKey("", opts)
-		c.doSingleShardDeleteRange(shardId, minKeyInclusive, maxKeyExclusive, opts.partitionKey, opts.callContext, ch)
+	if opts.PartitionKey != nil {
+		shardId := c.getShardForKey("", opts.PartitionKey)
+		c.doSingleShardDeleteRange(shardId, minKeyInclusive, maxKeyExclusive, opts, toError, ch)
 		return ch
 	}
 
@@ -348,7 +310,7 @@ func (c *clientImpl) DeleteRange(minKeyInclusive string, maxKeyExclusive string,
 			MaxKeyExclusive: maxKeyExclusive,
 			// Shared by the calls to all the shards: once one is sent, the
 			// others are not dropped anymore
-			CallContext: opts.callContext,
+			CallContext: opts.CallContext,
 			Callback: func(response *proto.DeleteRangeResponse, err error) {
 				if err != nil {
 					wg.Fail(err)
@@ -371,18 +333,18 @@ func (c *clientImpl) DeleteRange(minKeyInclusive string, maxKeyExclusive string,
 	return ch
 }
 
-func (c *clientImpl) doSingleShardDeleteRange(shardId int64, minKeyInclusive string, maxKeyExclusive string,
-	partitionKey *string, callContext *model.CallContext, ch chan error) {
+func (c *Client) doSingleShardDeleteRange(shardId int64, minKeyInclusive string, maxKeyExclusive string,
+	opts *DeleteRangeOptions, toError func(proto.Status) error, ch chan error) {
 	c.writeBatchManager.Add(shardId, model.DeleteRangeCall{
 		MinKeyInclusive: minKeyInclusive,
 		MaxKeyExclusive: maxKeyExclusive,
-		PartitionKey:    partitionKey,
-		CallContext:     callContext,
+		PartitionKey:    opts.PartitionKey,
+		CallContext:     opts.CallContext,
 		Callback: func(response *proto.DeleteRangeResponse, err error) {
 			if err != nil {
 				ch <- err
 			} else {
-				ch <- toDeleteRangeResult(response)
+				ch <- toError(response.Status)
 			}
 
 			close(ch)
@@ -390,33 +352,34 @@ func (c *clientImpl) doSingleShardDeleteRange(shardId int64, minKeyInclusive str
 	})
 }
 
-func (c *clientImpl) Get(key string, options ...GetOption) <-chan GetResult {
-	ch := make(chan GetResult, 1)
-
-	opts := newGetOptions(options)
-	if opts.partitionKey == nil && //
-		(opts.comparisonType != proto.KeyComparisonType_EQUAL ||
-			opts.secondaryIndexName != nil) {
-		c.doMultiShardGet(key, opts, ch)
+// Get returns a channel like the one of Put.
+func Get[T any](c *Client, key string, opts *GetOptions,
+	convert func(key string, response *proto.GetResponse, err error) T) <-chan T {
+	ch := make(chan T, 1)
+	callback := func(response *proto.GetResponse, err error) {
+		ch <- convert(key, response, err)
+		close(ch)
+	}
+	if opts.PartitionKey == nil && //
+		(opts.ComparisonType != proto.KeyComparisonType_EQUAL ||
+			opts.SecondaryIndexName != nil) {
+		c.doMultiShardGet(key, opts, callback)
 	} else {
-		c.doSingleShardGet(key, opts, ch)
+		c.doSingleShardGet(key, opts, callback)
 	}
 
 	return ch
 }
 
-func (c *clientImpl) doSingleShardGet(key string, opts *getOptions, ch chan GetResult) {
-	shardId := c.getShardForKey(key, opts)
+func (c *Client) doSingleShardGet(key string, opts *GetOptions, callback func(*proto.GetResponse, error)) {
+	shardId := c.getShardForKey(key, opts.PartitionKey)
 	c.readBatchManager.Get(shardId).Add(model.GetCall{
 		Key:                key,
-		ComparisonType:     opts.comparisonType,
-		IncludeValue:       opts.includeValue,
-		SecondaryIndexName: opts.secondaryIndexName,
-		PartitionKey:       opts.partitionKey,
-		Callback: func(response *proto.GetResponse, err error) {
-			ch <- toGetResult(response, key, err)
-			close(ch)
-		},
+		ComparisonType:     opts.ComparisonType,
+		IncludeValue:       opts.IncludeValue,
+		SecondaryIndexName: opts.SecondaryIndexName,
+		PartitionKey:       opts.PartitionKey,
+		Callback:           callback,
 	})
 }
 
@@ -473,33 +436,32 @@ func selectResponse(kc proto.KeyComparisonType, order keyorder.Order, selected *
 }
 
 // The keys might get hashed to multiple shards, so we have to check on all shards and then compare the results.
-func (c *clientImpl) doMultiShardGet(key string, options *getOptions, ch chan GetResult) {
-	if err := validateComparisonType(options.comparisonType); err != nil {
-		ch <- toGetResult(nil, key, err)
-		close(ch)
+func (c *Client) doMultiShardGet(key string, options *GetOptions, callback func(*proto.GetResponse, error)) {
+	if err := validateComparisonType(options.ComparisonType); err != nil {
+		callback(nil, err)
 		return
 	}
 
 	shards := c.shardManager.GetAll()
-	callback := multiShardGetCallback(key, options.comparisonType, c.keyOrder(), len(shards), ch)
+	shardCallback := multiShardGetCallback(options.ComparisonType, c.keyOrder(), len(shards), callback)
 
 	for _, shardId := range shards {
 		c.readBatchManager.Get(shardId).Add(model.GetCall{
 			Key:                key,
-			ComparisonType:     options.comparisonType,
-			IncludeValue:       options.includeValue,
-			SecondaryIndexName: options.secondaryIndexName,
-			Callback:           callback,
+			ComparisonType:     options.ComparisonType,
+			IncludeValue:       options.IncludeValue,
+			SecondaryIndexName: options.SecondaryIndexName,
+			Callback:           shardCallback,
 		})
 	}
 }
 
 // multiShardGetCallback aggregates the per-shard responses of a multi-shard
-// get: the first error wins and terminates the result channel, discarding the
+// get: the first error wins and completes the get, discarding the
 // remaining responses; otherwise the best response for the comparison type is
 // selected once every shard has responded.
-func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, order keyorder.Order, numShards int,
-	ch chan GetResult) func(*proto.GetResponse, error) {
+func multiShardGetCallback(comparisonType proto.KeyComparisonType, order keyorder.Order, numShards int,
+	callback func(*proto.GetResponse, error)) func(*proto.GetResponse, error) {
 	m := sync.Mutex{}
 	counter := numShards
 	selected := keyNotFound
@@ -514,8 +476,7 @@ func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, o
 		}
 
 		if err != nil {
-			ch <- toGetResult(nil, key, err)
-			close(ch)
+			callback(nil, err)
 			counter = 0
 			return
 		}
@@ -524,29 +485,28 @@ func multiShardGetCallback(key string, comparisonType proto.KeyComparisonType, o
 
 		counter--
 		if counter == 0 {
-			ch <- toGetResult(selected, key, nil)
-			close(ch)
+			callback(selected, nil)
 		}
 	}
 }
 
-func (c *clientImpl) listFromShard(ctx context.Context, minKeyInclusive string, maxKeyExclusive string,
-	opts *listOptions, shardId int64, ch chan<- ListResult) {
+func listFromShard[T any](ctx context.Context, c *Client, minKeyInclusive string, maxKeyExclusive string,
+	opts *ListOptions, convert func(keys []string, err error) T, shardId int64, ch chan<- T) {
 	request := &proto.ListRequest{
 		Shard:               &shardId,
 		StartInclusive:      minKeyInclusive,
 		EndExclusive:        maxKeyExclusive,
-		SecondaryIndexName:  opts.secondaryIndexName,
-		IncludeInternalKeys: opts.showInternalKeys,
-		EndInclusive:        opts.endInclusive,
+		SecondaryIndexName:  opts.SecondaryIndexName,
+		IncludeInternalKeys: opts.ShowInternalKeys,
+		EndInclusive:        opts.EndInclusive,
 	}
 
-	retryCtx, cancel := context.WithTimeout(ctx, c.options.requestTimeout)
+	retryCtx, cancel := context.WithTimeout(ctx, c.options.RequestTimeout)
 	defer cancel()
 
 	// Once ctx is done, the caller may have stopped reading: drop the results
 	// instead of waiting forever to send them
-	send := func(result ListResult) {
+	send := func(result T) {
 		select {
 		case ch <- result:
 		case <-ctx.Done():
@@ -561,7 +521,7 @@ func (c *clientImpl) listFromShard(ctx context.Context, minKeyInclusive string, 
 		}
 		responded = true
 		if len(response.Keys) > 0 {
-			send(ListResult{Keys: response.Keys})
+			send(convert(response.Keys, nil))
 		}
 		return nil
 	})
@@ -569,19 +529,21 @@ func (c *clientImpl) listFromShard(ctx context.Context, minKeyInclusive string, 
 		err = ErrEndInclusiveUnsupported
 	}
 	if err != nil {
-		send(ListResult{Err: err})
+		send(convert(nil, err))
 	}
 }
 
-func (c *clientImpl) List(ctx context.Context, minKeyInclusive string, maxKeyExclusive string, options ...ListOption) <-chan ListResult {
-	ch := make(chan ListResult)
+// List returns a channel that receives the keys and the errors of the shards,
+// converted, and is closed once they all ended, or once ctx is done.
+func List[T any](ctx context.Context, c *Client, minKeyInclusive string, maxKeyExclusive string, opts *ListOptions,
+	convert func(keys []string, err error) T) <-chan T {
+	ch := make(chan T)
 
-	opts := newListOptions(options)
-	if opts.partitionKey != nil {
+	if opts.PartitionKey != nil {
 		// If the partition key is specified, we only need to make the request to one shard
-		shardId := c.getShardForKey("", opts)
+		shardId := c.getShardForKey("", opts.PartitionKey)
 		go func() {
-			c.listFromShard(ctx, minKeyInclusive, maxKeyExclusive, opts, shardId, ch)
+			listFromShard(ctx, c, minKeyInclusive, maxKeyExclusive, opts, convert, shardId, ch)
 			close(ch)
 		}()
 	} else {
@@ -593,7 +555,7 @@ func (c *clientImpl) List(ctx context.Context, minKeyInclusive string, maxKeyExc
 		for _, shardId := range shardIDs {
 			shardIdPtr := shardId
 			wg.Go(func() {
-				c.listFromShard(ctx, minKeyInclusive, maxKeyExclusive, opts, shardIdPtr, ch)
+				listFromShard(ctx, c, minKeyInclusive, maxKeyExclusive, opts, convert, shardIdPtr, ch)
 			})
 		}
 
@@ -606,23 +568,23 @@ func (c *clientImpl) List(ctx context.Context, minKeyInclusive string, maxKeyExc
 	return ch
 }
 
-// rangeScanFromShard passes each record of the shard to onResult, with its
-// secondary key when the scan uses an index, or the error of the scan.
-func (c *clientImpl) rangeScanFromShard(ctx context.Context, minKeyInclusive string, maxKeyExclusive string,
-	opts *rangeScanOptions, shardId int64, onResult func(result GetResult, secondaryIndexKey *string)) {
+// rangeScanFromShard passes each record of the shard, or the error of the scan,
+// to onResult.
+func (c *Client) rangeScanFromShard(ctx context.Context, minKeyInclusive string, maxKeyExclusive string,
+	opts *RangeScanOptions, shardId int64, onResult func(record *proto.GetResponse, err error)) {
 	request := &proto.RangeScanRequest{
 		Shard:               &shardId,
 		StartInclusive:      minKeyInclusive,
 		EndExclusive:        maxKeyExclusive,
-		SecondaryIndexName:  opts.secondaryIndexName,
-		IncludeInternalKeys: opts.showInternalKeys,
-		EndInclusive:        opts.endInclusive,
+		SecondaryIndexName:  opts.SecondaryIndexName,
+		IncludeInternalKeys: opts.ShowInternalKeys,
+		EndInclusive:        opts.EndInclusive,
 	}
-	if !opts.includeValue {
+	if !opts.IncludeValue {
 		request.IncludeValues = new(false)
 	}
 
-	retryCtx, cancel := context.WithTimeout(ctx, c.options.requestTimeout)
+	retryCtx, cancel := context.WithTimeout(ctx, c.options.RequestTimeout)
 	defer cancel()
 
 	// As for a list, the responses say whether the leader included the end
@@ -633,10 +595,10 @@ func (c *clientImpl) rangeScanFromShard(ctx context.Context, minKeyInclusive str
 		}
 		responded = true
 		for _, record := range response.Records {
-			if !opts.includeValue {
+			if !opts.IncludeValue {
 				record.Value = nil
 			}
-			onResult(toGetResult(record, "", nil), record.SecondaryIndexKey)
+			onResult(record, nil)
 		}
 		return nil
 	})
@@ -644,41 +606,46 @@ func (c *clientImpl) rangeScanFromShard(ctx context.Context, minKeyInclusive str
 		err = ErrEndInclusiveUnsupported
 	}
 	if err != nil {
-		onResult(GetResult{Err: err}, nil)
+		onResult(nil, err)
 	}
 }
 
-func (c *clientImpl) RangeScan(ctx context.Context, minKeyInclusive string, maxKeyExclusive string, options ...RangeScanOption) <-chan GetResult {
-	outCh := make(chan GetResult, 100)
+// RangeScan returns a channel that receives the records of the shards, or the
+// error of the scan, converted, and is then closed.
+func RangeScan[T any](ctx context.Context, c *Client, minKeyInclusive string, maxKeyExclusive string,
+	opts *RangeScanOptions, convert func(key string, record *proto.GetResponse, err error) T) <-chan T {
+	outCh := make(chan T, 100)
 
-	opts := newRangeScanOptions(options)
-	if opts.partitionKey != nil {
+	if opts.PartitionKey != nil {
 		// If the partition key is specified, we only need to make the request to one shard
-		shardId := c.getShardForKey("", opts)
+		shardId := c.getShardForKey("", opts.PartitionKey)
 		go func() {
 			c.rangeScanFromShard(ctx, minKeyInclusive, maxKeyExclusive, opts, shardId,
-				func(result GetResult, _ *string) { outCh <- result })
+				func(record *proto.GetResponse, err error) { outCh <- convert("", record, err) })
 			close(outCh)
 		}()
 	} else {
 		// Do the list on all shards and aggregate the responses
 		shardIDs := c.shardManager.GetAll()
-		channels := make([]chan rangescan.Result[GetResult], len(shardIDs))
+		channels := make([]chan rangescan.Result[T], len(shardIDs))
 		scanCtx, cancel := context.WithCancel(ctx)
 
 		for i, shardId := range shardIDs {
 			shardIdPtr := shardId
-			ch := make(chan rangescan.Result[GetResult])
+			ch := make(chan rangescan.Result[T])
 			channels[i] = ch
 			go func() {
 				c.rangeScanFromShard(scanCtx, minKeyInclusive, maxKeyExclusive, opts, shardIdPtr,
-					func(result GetResult, secondaryIndexKey *string) {
-						ch <- rangescan.Result[GetResult]{
-							Value:             result,
-							Key:               result.Key,
-							SecondaryIndexKey: secondaryIndexKey,
-							Err:               result.Err,
+					func(record *proto.GetResponse, err error) {
+						result := rangescan.Result[T]{
+							Value:  convert("", record, err),
+							Key:    record.GetKey(),
+							Failed: err != nil || record.GetStatus() != proto.Status_OK,
 						}
+						if record != nil {
+							result.SecondaryIndexKey = record.SecondaryIndexKey
+						}
+						ch <- result
 					})
 				close(ch)
 			}()
@@ -700,16 +667,11 @@ func (c *clientImpl) RangeScan(ctx context.Context, minKeyInclusive string, maxK
 	return outCh
 }
 
-func (c *clientImpl) GetSequenceUpdates(ctx context.Context, prefixKey string, options ...GetSequenceUpdatesOption) (<-chan string, error) {
-	opts := newGetSequenceUpdatesOptions(options)
-	if opts.partitionKey == nil {
-		return nil, errors.Wrap(ErrInvalidOptions, "partitionKey is required")
-	}
-
-	return sequence.NewUpdates(ctx, c.ctx, prefixKey, *opts.partitionKey, c.rpcProvider, c.shardManager), nil
+func (c *Client) GetSequenceUpdates(ctx context.Context, prefixKey string, partitionKey string) <-chan string {
+	return sequence.NewUpdates(ctx, c.ctx, prefixKey, partitionKey, c.rpcProvider, c.shardManager)
 }
 
-func (c *clientImpl) closeNotifications() error {
+func (c *Client) closeNotifications() error {
 	c.Lock()
 	defer c.Unlock()
 
@@ -721,20 +683,23 @@ func (c *clientImpl) closeNotifications() error {
 	return err
 }
 
-func (c *clientImpl) keyOrder() keyorder.Order {
+func (c *Client) keyOrder() keyorder.Order {
 	return keyorder.New(c.shardManager.KeySorting())
 }
 
-func (c *clientImpl) getShardForKey(key string, options baseOptionsIf) int64 {
-	if options.PartitionKey() != nil {
-		return c.shardManager.Get(*options.PartitionKey())
+func (c *Client) getShardForKey(key string, partitionKey *string) int64 {
+	if partitionKey != nil {
+		return c.shardManager.Get(*partitionKey)
 	}
 
 	return c.shardManager.Get(key)
 }
 
-func (c *clientImpl) GetNotifications() (Notifications, error) {
-	nm, err := newNotifications(c.ctx, c.options, c.rpcProvider, c.shardManager)
+// GetNotifications subscribes to the notifications. The subscription is closed
+// with the client. convert is passed a nil notification when the subscription
+// missed notifications.
+func GetNotifications[T any](c *Client, convert func(key string, notification *proto.Notification) T) (*Notifications[T], error) {
+	nm, err := newNotifications(c.ctx, c.options, c.rpcProvider, c.shardManager, convert)
 	if err != nil {
 		return nil, errors.Wrap(err, "Failed to create notification stream")
 	}
@@ -744,99 +709,4 @@ func (c *clientImpl) GetNotifications() (Notifications, error) {
 	c.notifications = append(c.notifications, nm)
 
 	return nm, nil
-}
-
-func toPutResult(originalKey string, r *proto.PutResponse) PutResult {
-	if err := toError(r.Status); err != nil {
-		return PutResult{
-			Err: err,
-		}
-	}
-	pr := PutResult{
-		Version: toVersion(r.Version),
-	}
-
-	if r.Key != nil {
-		pr.Key = r.GetKey()
-	} else {
-		pr.Key = originalKey
-	}
-
-	return pr
-}
-
-func toDeleteResult(r *proto.DeleteResponse) error {
-	return toError(r.Status)
-}
-
-func toDeleteRangeResult(r *proto.DeleteRangeResponse) error {
-	return toError(r.Status)
-}
-
-func toGetResult(r *proto.GetResponse, originalKey string, err error) GetResult {
-	if err != nil {
-		return GetResult{Err: err}
-	}
-
-	if err := toError(r.Status); err != nil {
-		return GetResult{
-			Err: err,
-		}
-	}
-	gr := GetResult{
-		Value:   r.Value,
-		Version: toVersion(r.Version),
-	}
-
-	if r.Key != nil {
-		gr.Key = r.GetKey()
-	} else {
-		gr.Key = originalKey
-	}
-
-	return gr
-}
-
-func toVersion(version *proto.Version) Version {
-	v := Version{
-		VersionId:          version.VersionId,
-		ModificationsCount: version.ModificationsCount,
-		CreatedTimestamp:   version.CreatedTimestamp,
-		ModifiedTimestamp:  version.ModifiedTimestamp,
-		Ephemeral:          version.SessionId != nil,
-	}
-	if version.ClientIdentity != nil {
-		v.ClientIdentity = *version.ClientIdentity
-	}
-	if version.SessionId != nil {
-		v.SessionId = *version.SessionId
-	}
-
-	return v
-}
-
-func toError(status proto.Status) error {
-	switch status {
-	case proto.Status_OK:
-		return nil
-	case proto.Status_UNEXPECTED_VERSION_ID:
-		return ErrUnexpectedVersionId
-	case proto.Status_KEY_NOT_FOUND:
-		return ErrKeyNotFound
-	case proto.Status_INVALID_ARGUMENT:
-		return ErrInvalidOptions
-	default:
-		return ErrUnknownStatus
-	}
-}
-
-func toSecondaryIndexes(secondaryIndexes []*secondaryIdxOption) (res []*proto.SecondaryIndex) {
-	for _, si := range secondaryIndexes {
-		res = append(res, &proto.SecondaryIndex{
-			IndexName:    si.indexName,
-			SecondaryKey: si.secondaryKey,
-		})
-	}
-
-	return res
 }
