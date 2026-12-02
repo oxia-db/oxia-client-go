@@ -4,8 +4,7 @@
 
 The Go client SDK for [Oxia](https://github.com/oxia-db/oxia), a distributed metadata store and coordination system.
 
-The client is being moved here from the [oxia](https://github.com/oxia-db/oxia) repository. Until the move is complete,
-send the changes of the client there: see [oxia-db/oxia#1914](https://github.com/oxia-db/oxia/issues/1914).
+The client moved here from the [oxia](https://github.com/oxia-db/oxia) repository, with its history.
 
 ## Usage
 
