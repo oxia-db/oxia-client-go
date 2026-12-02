@@ -21,11 +21,11 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 
-	"github.com/oxia-db/oxia/common/auth"
-	"github.com/oxia-db/oxia/common/constant"
+	"github.com/oxia-db/oxia-client-go/auth"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 
-	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/common/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/common/rpc"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 var _ AdminClient = (*adminClientImpl)(nil)

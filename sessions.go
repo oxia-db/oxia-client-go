@@ -25,12 +25,12 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"go.uber.org/multierr"
 
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/process"
-	time2 "github.com/oxia-db/oxia/common/time"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/common/process"
+	time2 "github.com/oxia-db/oxia-client-go/internal/common/time"
 
 	"github.com/oxia-db/oxia-client-go/internal"
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 func newSessions(ctx context.Context, shardManager internal.ShardManager, rpcProvider internal.RpcProvider, options clientOptions) *sessions {

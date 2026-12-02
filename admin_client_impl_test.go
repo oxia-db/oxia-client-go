@@ -26,9 +26,9 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 	grpcstatus "google.golang.org/grpc/status"
 
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/common/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/common/rpc"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 type mockAdminRpcClient struct {
@@ -142,14 +142,6 @@ func (m *mockAdminClientPool) GetClientRpc(string) (proto.OxiaClientClient, erro
 
 func (m *mockAdminClientPool) GetHealthRpc(string) (grpc_health_v1.HealthClient, error) {
 	return nil, errors.New("unexpected GetHealthRpc call")
-}
-
-func (m *mockAdminClientPool) GetCoordinationRpc(string) (proto.OxiaCoordinationClient, error) {
-	return nil, errors.New("unexpected GetCoordinationRpc call")
-}
-
-func (m *mockAdminClientPool) GetReplicationRpc(string) (proto.OxiaLogReplicationClient, error) {
-	return nil, errors.New("unexpected GetReplicationRpc call")
 }
 
 func (m *mockAdminClientPool) GetAminRpc(target string) (proto.OxiaAdminClient, error) {

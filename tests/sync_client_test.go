@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/oxia-db/oxia-client-go"
-	"github.com/oxia-db/oxia/common/hash"
+	"github.com/oxia-db/oxia-client-go/internal/common/hash"
 )
 
 func TestSyncClientImpl_SecondaryIndexes(t *testing.T) {

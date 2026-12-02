@@ -6,7 +6,6 @@ replace github.com/oxia-db/oxia-client-go => ../
 
 require (
 	github.com/oxia-db/oxia-client-go v0.0.0-00010101000000-000000000000
-	github.com/oxia-db/oxia/common v0.18.1-0.20261201222510-15b003b66383
 	github.com/oxia-db/testcontainers/testcontainers-go v0.0.6
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.12.1

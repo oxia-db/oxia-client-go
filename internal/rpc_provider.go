@@ -31,12 +31,12 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/oxia-db/oxia/common/auth"
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/failpoint"
-	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/common/rpc"
-	commontime "github.com/oxia-db/oxia/common/time"
+	"github.com/oxia-db/oxia-client-go/auth"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/common/failpoint"
+	"github.com/oxia-db/oxia-client-go/internal/common/rpc"
+	commontime "github.com/oxia-db/oxia-client-go/internal/common/time"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 // connectTimeout is how long a connection attempt to a data server may take. The address of a pod that was deleted

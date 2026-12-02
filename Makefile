@@ -27,10 +27,13 @@ test-integration:
 	cd tests && go test -race -coverpkg=github.com/oxia-db/oxia-client-go/... \
 	 -coverprofile=../coverage-integration.out ./...
 
+# The clock has blocks that depend on the CPU (coverage-ignore)
+COVERAGE_EXCLUDE := \.pb\.go:|internal/common/metric/clock\.go:
+
 # Fails on any block that neither the unit nor the integration tests run
 .PHONY: check-coverage
 check-coverage:
-	@grep -hv '^mode:' coverage.out coverage-integration.out | awk '{ if ($$NF > 0) hit[$$1] = 1; \
+	@grep -hv '^mode:' coverage.out coverage-integration.out | grep -vE '$(COVERAGE_EXCLUDE)' | awk '{ if ($$NF > 0) hit[$$1] = 1; \
 	else if (!($$1 in hit)) hit[$$1] = 0 } \
 	END { for (b in hit) if (!hit[b]) { print "not covered: " b; n++ } exit n > 0 }'
 

@@ -26,14 +26,14 @@ import (
 	"google.golang.org/grpc"
 
 	commonbatch "github.com/oxia-db/oxia-client-go/batch"
-	"github.com/oxia-db/oxia/common/concurrent"
+	"github.com/oxia-db/oxia-client-go/internal/common/concurrent"
 
 	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/batch"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 type clientImpl struct {

@@ -20,8 +20,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	ometric "github.com/oxia-db/oxia/common/metric"
-	"github.com/oxia-db/oxia/common/proto"
+	ometric "github.com/oxia-db/oxia-client-go/internal/common/metric"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 func newHistogram(meter metric.Meter, name string, unit ometric.Unit) metric.Int64Histogram {

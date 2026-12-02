@@ -33,10 +33,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/oxia-db/oxia/common/constant"
-	"github.com/oxia-db/oxia/common/failpoint"
-	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/common/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/common/constant"
+	"github.com/oxia-db/oxia-client-go/internal/common/failpoint"
+	"github.com/oxia-db/oxia-client-go/internal/common/rpc"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 // testOxiaClientServer answers every data request with an empty success, or

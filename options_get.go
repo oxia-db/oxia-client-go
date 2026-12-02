@@ -14,7 +14,7 @@
 
 package oxia
 
-import "github.com/oxia-db/oxia/common/proto"
+import "github.com/oxia-db/oxia-client-go/proto"
 
 type getOptions struct {
 	baseOptions

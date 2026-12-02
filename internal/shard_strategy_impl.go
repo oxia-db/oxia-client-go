@@ -15,7 +15,7 @@
 package internal
 
 import (
-	"github.com/oxia-db/oxia/common/hash"
+	"github.com/oxia-db/oxia-client-go/internal/common/hash"
 )
 
 type shardStrategyImpl struct {

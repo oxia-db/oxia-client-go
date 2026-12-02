@@ -17,8 +17,8 @@ package oxia
 import (
 	"bytes"
 
-	"github.com/oxia-db/oxia/common/compare"
-	"github.com/oxia-db/oxia/common/proto"
+	"github.com/oxia-db/oxia-client-go/internal/common/compare"
+	"github.com/oxia-db/oxia-client-go/proto"
 )
 
 // keyOrder is the order of the keys in the shards of a namespace. Each shard
