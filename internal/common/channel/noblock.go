@@ -22,3 +22,12 @@ func PushNoBlock[T any](ch chan<- T, t T) bool {
 		return false
 	}
 }
+
+func PopNoBlock[T any](ch <-chan T) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}

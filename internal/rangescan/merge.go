@@ -18,6 +18,7 @@ import (
 	"container/heap"
 	"context"
 
+	"github.com/oxia-db/oxia-client-go/internal/common/channel"
 	"github.com/oxia-db/oxia-client-go/internal/keyorder"
 )
 
@@ -149,15 +150,7 @@ func Send[T any](ctx context.Context, ch chan<- T, value T) bool {
 // SendLast sends the last value to a buffered channel without waiting for a
 // reader: if the channel is full, it drops the oldest values.
 func SendLast[T any](ch chan T, value T) {
-	for {
-		select {
-		case ch <- value:
-			return
-		default:
-		}
-		select {
-		case <-ch:
-		default:
-		}
+	for !channel.PushNoBlock(ch, value) {
+		channel.PopNoBlock(ch)
 	}
 }
