@@ -32,21 +32,27 @@ const (
 	defaultCacheTTL = 5 * time.Minute
 )
 
-// Store has the operations and the errors of the client that a cache uses.
-type Store[Version any] struct {
-	Get func(ctx context.Context, key string) ([]byte, Version, error)
-	// Update writes the record if it still has the existing version, or if it
-	// still doesn't exist when existing is nil
-	Update func(ctx context.Context, key string, data []byte, existing *Version) error
+// API has the operations, the options and the errors of the root package that a
+// cache uses.
+type API[Value, Version, PutOption, DeleteOption, OptionalValue any] struct {
+	Put    func(ctx context.Context, key string, value []byte, options ...PutOption) (string, Version, error)
+	Delete func(ctx context.Context, key string, options ...DeleteOption) error
+	Get    func(ctx context.Context, key string) ([]byte, Version, error)
+	// ExpectedVersion is the option of a Put of the record with the existing
+	// version, or of a record that doesn't exist when existing is nil
+	ExpectedVersion func(existing *Version) PutOption
+	ToOptional      func(v *Optional[Value]) OptionalValue
 
 	ErrKeyNotFound         error
 	ErrUnexpectedVersionId error
 }
 
-type Cache[Value any, Version any] struct {
+// Cache implements the Cache of the root package, whose types are its parameters.
+type Cache[Value, Version, PutOption, DeleteOption, OptionalValue any,
+	ModifyFunc ~func(OptionalValue) (Value, error)] struct {
 	sync.RWMutex
 
-	store           Store[Version]
+	api             API[Value, Version, PutOption, DeleteOption, OptionalValue]
 	serializeFunc   func(value any) ([]byte, error)
 	deserializeFunc func(data []byte, value any) error
 	valueCache      *ristretto.Cache
@@ -66,13 +72,15 @@ type keyLoads struct {
 }
 
 // New creates a cache that the manager evicts from, and returns it wrapped.
-func New[Value any, Version any, Wrapped any](m *Manager, store Store[Version],
+func New[Value, Version, PutOption, DeleteOption, OptionalValue any,
+	ModifyFunc ~func(OptionalValue) (Value, error), Wrapped any](
+	m *Manager, api API[Value, Version, PutOption, DeleteOption, OptionalValue],
 	serializeFunc func(value any) ([]byte, error), deserializeFunc func(data []byte, value any) error,
-	wrap func(*Cache[Value, Version]) Wrapped) (wrapped Wrapped, err error) {
+	wrap func(*Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) Wrapped) (wrapped Wrapped, err error) {
 	m.Lock()
 	defer m.Unlock()
 
-	c, err := newCache[Value](store, m.failpoints, serializeFunc, deserializeFunc)
+	c, err := newCache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc](api, m.failpoints, serializeFunc, deserializeFunc)
 	if err != nil {
 		return wrapped, err
 	}
@@ -80,11 +88,13 @@ func New[Value any, Version any, Wrapped any](m *Manager, store Store[Version],
 	return wrap(c), nil
 }
 
-func newCache[Value any, Version any](store Store[Version], failpoints *failpoint.Failpoints,
+func newCache[Value, Version, PutOption, DeleteOption, OptionalValue any,
+	ModifyFunc ~func(OptionalValue) (Value, error)](
+	api API[Value, Version, PutOption, DeleteOption, OptionalValue], failpoints *failpoint.Failpoints,
 	serializeFunc func(value any) ([]byte, error), deserializeFunc func(data []byte, value any) error) (
-	*Cache[Value, Version], error) {
-	c := &Cache[Value, Version]{
-		store:           store,
+	*Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc], error) {
+	c := &Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]{
+		api:             api,
 		serializeFunc:   serializeFunc,
 		deserializeFunc: deserializeFunc,
 		loads:           map[string]*keyLoads{},
@@ -103,7 +113,7 @@ func newCache[Value any, Version any](store Store[Version], failpoints *failpoin
 	return c, nil
 }
 
-func (c *Cache[Value, Version]) handleEvent(e Event) {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) handleEvent(e Event) {
 	c.RLock()
 	defer c.RUnlock()
 
@@ -120,7 +130,7 @@ func (c *Cache[Value, Version]) handleEvent(e Event) {
 // The eviction and the Set of a load that raced it are ordered by the loads
 // mutex: either the load sees the eviction and skips its Set, or the Set is
 // applied before the eviction, which removes it.
-func (c *Cache[Value, Version]) evict(key string) {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) evict(key string) {
 	c.loadsMutex.Lock()
 	defer c.loadsMutex.Unlock()
 
@@ -130,7 +140,7 @@ func (c *Cache[Value, Version]) evict(key string) {
 	c.valueCache.Del(key)
 }
 
-func (c *Cache[Value, Version]) evictAll() {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) evictAll() {
 	c.loadsMutex.Lock()
 	defer c.loadsMutex.Unlock()
 
@@ -140,39 +150,39 @@ func (c *Cache[Value, Version]) evictAll() {
 	c.valueCache.Clear()
 }
 
-// Put writes the serialized value.
-func (c *Cache[Value, Version]) Put(key string, value Value, write func(data []byte) error) error {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) Put(ctx context.Context, key string, value Value, options ...PutOption) (
+	insertedKey string, version Version, err error) {
 	data, err := c.serializeFunc(value)
 	if err != nil {
-		return errors.Wrap(err, "failed to serialize value")
+		return "", version, errors.Wrap(err, "failed to serialize value")
 	}
 
-	err = write(data)
-	if !errors.Is(err, c.store.ErrUnexpectedVersionId) {
+	insertedKey, version, err = c.api.Put(ctx, key, data, options...)
+	if !errors.Is(err, c.api.ErrUnexpectedVersionId) {
 		c.evict(key)
 	}
-	return err
+	return insertedKey, version, err
 }
 
-func (c *Cache[Value, Version]) Delete(key string, del func() error) error {
-	err := del()
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) Delete(ctx context.Context, key string, options ...DeleteOption) error {
+	err := c.api.Delete(ctx, key, options...)
 	c.evict(key)
 	return err
 }
 
-func (c *Cache[Value, Version]) Get(ctx context.Context, key string) (value Value, version Version, err error) {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) Get(ctx context.Context, key string) (value Value, version Version, err error) {
 	if cachedValue, cached := c.valueCache.Get(key); cached {
 		if cv, present := cachedValue.(*Optional[valueVersion[Value, Version]]).Get(); present {
 			return cv.value, cv.version, nil
 		}
 
-		return value, version, c.store.ErrKeyNotFound
+		return value, version, c.api.ErrKeyNotFound
 	}
 
 	return c.load(ctx, key)
 }
 
-func (c *Cache[Value, Version]) load(ctx context.Context, key string) (value Value, version Version, err error) {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) load(ctx context.Context, key string) (value Value, version Version, err error) {
 	kl, evictions := c.startLoad(key)
 	defer c.endLoad(key, kl)
 
@@ -194,8 +204,8 @@ func (c *Cache[Value, Version]) load(ctx context.Context, key string) (value Val
 		}
 	}
 
-	data, existingVersion, err := c.store.Get(ctx, key)
-	if errors.Is(err, c.store.ErrKeyNotFound) {
+	data, existingVersion, err := c.api.Get(ctx, key)
+	if errors.Is(err, c.api.ErrKeyNotFound) {
 		cr := EmptyOptional[valueVersion[Value, Version]]()
 		set(cr, 0, 0)
 		return value, version, err
@@ -219,7 +229,7 @@ func (c *Cache[Value, Version]) load(ctx context.Context, key string) (value Val
 }
 
 // Registers a load of the key, and returns the evictions of the key so far.
-func (c *Cache[Value, Version]) startLoad(key string) (*keyLoads, uint64) {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) startLoad(key string) (*keyLoads, uint64) {
 	c.loadsMutex.Lock()
 	defer c.loadsMutex.Unlock()
 
@@ -232,7 +242,7 @@ func (c *Cache[Value, Version]) startLoad(key string) (*keyLoads, uint64) {
 	return kl, kl.evictions
 }
 
-func (c *Cache[Value, Version]) endLoad(key string, kl *keyLoads) {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) endLoad(key string, kl *keyLoads) {
 	c.loadsMutex.Lock()
 	defer c.loadsMutex.Unlock()
 
@@ -242,15 +252,15 @@ func (c *Cache[Value, Version]) endLoad(key string, kl *keyLoads) {
 	}
 }
 
-func (c *Cache[Value, Version]) ReadModifyUpdate(ctx context.Context, key string,
-	modifyFunc func(*Optional[Value]) (Value, error)) error {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) ReadModifyUpdate(ctx context.Context, key string,
+	modifyFunc ModifyFunc) error {
 	return backoff.Retry(func() error {
 		var optValue *Optional[Value]
 		var existing *Version
 		existingValue, version, err := c.Get(ctx, key)
 
 		switch {
-		case errors.Is(err, c.store.ErrKeyNotFound):
+		case errors.Is(err, c.api.ErrKeyNotFound):
 			optValue = EmptyOptional[Value]()
 		case err != nil:
 			return backoff.Permanent(err)
@@ -259,14 +269,14 @@ func (c *Cache[Value, Version]) ReadModifyUpdate(ctx context.Context, key string
 			existing = &version
 		}
 
-		newValue, err := modifyFunc(optValue)
+		newValue, err := modifyFunc(c.api.ToOptional(optValue))
 		if err != nil {
 			return backoff.Permanent(err)
 		}
 
-		err = c.Put(key, newValue, func(data []byte) error { return c.store.Update(ctx, key, data, existing) })
+		_, _, err = c.Put(ctx, key, newValue, c.api.ExpectedVersion(existing))
 		if err != nil {
-			if errors.Is(err, c.store.ErrUnexpectedVersionId) {
+			if errors.Is(err, c.api.ErrUnexpectedVersionId) {
 				// Retry on conflict
 				return err
 			}
@@ -278,7 +288,7 @@ func (c *Cache[Value, Version]) ReadModifyUpdate(ctx context.Context, key string
 	}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
 }
 
-func (c *Cache[Value, Version]) Close() error {
+func (c *Cache[Value, Version, PutOption, DeleteOption, OptionalValue, ModifyFunc]) Close() error {
 	c.Lock()
 	defer c.Unlock()
 

@@ -101,27 +101,27 @@ func NewCache[T any](syncClient SyncClient, serializeFunc SerializeFunc, deseria
 		return nil, err
 	}
 
-	return cache.New(cm, newCacheStore(c), serializeFunc, deserializeFunc,
-		func(values *cache.Cache[T, Version]) Cache[T] { return &cacheImpl[T]{c, values} })
-}
-
-func newCacheStore(client SyncClient) cache.Store[Version] {
-	return cache.Store[Version]{
+	api := cache.API[T, Version, PutOption, DeleteOption, Optional[T]]{
+		Put:    c.Put,
+		Delete: c.Delete,
 		Get: func(ctx context.Context, key string) ([]byte, Version, error) {
-			_, data, version, err := client.Get(ctx, key)
+			_, data, version, err := c.Get(ctx, key)
 			return data, version, err
 		},
-		Update: func(ctx context.Context, key string, data []byte, existing *Version) error {
-			versionId := VersionIdNotExists
-			if existing != nil {
-				versionId = existing.VersionId
+		ExpectedVersion: func(existing *Version) PutOption {
+			if existing == nil {
+				return ExpectedRecordNotExists()
 			}
-			_, _, err := client.Put(ctx, key, data, ExpectedVersionId(versionId))
-			return err
+			return ExpectedVersionId(existing.VersionId)
 		},
+		ToOptional:             func(v *cache.Optional[T]) Optional[T] { return v },
 		ErrKeyNotFound:         ErrKeyNotFound,
 		ErrUnexpectedVersionId: ErrUnexpectedVersionId,
 	}
+	return cache.New(cm, api, serializeFunc, deserializeFunc,
+		func(impl *cache.Cache[T, Version, PutOption, DeleteOption, Optional[T], ModifyFunc[T]]) Cache[T] {
+			return impl
+		})
 }
 
 func toCacheEvent(n *Notification) cache.Event {
@@ -131,35 +131,4 @@ func toCacheEvent(n *Notification) cache.Event {
 		VersionId: n.VersionId,
 		All:       n.Type == KeyRangeRangeDeleted || n.Type == NotificationsMissed,
 	}
-}
-
-type cacheImpl[Value any] struct {
-	client SyncClient
-	values *cache.Cache[Value, Version]
-}
-
-func (c *cacheImpl[Value]) Put(ctx context.Context, key string, value Value, options ...PutOption) (
-	insertedKey string, version Version, err error) {
-	err = c.values.Put(key, value, func(data []byte) (err error) {
-		insertedKey, version, err = c.client.Put(ctx, key, data, options...)
-		return err
-	})
-	return insertedKey, version, err
-}
-
-func (c *cacheImpl[Value]) Delete(ctx context.Context, key string, options ...DeleteOption) error {
-	return c.values.Delete(key, func() error { return c.client.Delete(ctx, key, options...) })
-}
-
-func (c *cacheImpl[Value]) Get(ctx context.Context, key string) (Value, Version, error) {
-	return c.values.Get(ctx, key)
-}
-
-func (c *cacheImpl[Value]) ReadModifyUpdate(ctx context.Context, key string, modifyFunc ModifyFunc[Value]) error {
-	return c.values.ReadModifyUpdate(ctx, key,
-		func(v *cache.Optional[Value]) (Value, error) { return modifyFunc(v) })
-}
-
-func (c *cacheImpl[Value]) Close() error {
-	return c.values.Close()
 }
