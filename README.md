@@ -1,42 +1,24 @@
-# Oxia Go client SDK
+<p align="center">
+  <a href="https://oxia-db.github.io"><img src="https://oxia-db.github.io/oxia-logo.svg" width="160" alt="Oxia"></a>
+</p>
 
-[![CI](https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml/badge.svg)](https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml)
+<h1 align="center">Oxia Go client</h1>
 
-The Go client SDK for [Oxia](https://github.com/oxia-db/oxia), a distributed metadata store and coordination system.
+<p align="center">
+  <a href="https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml"><img src="https://github.com/oxia-db/oxia-client-go/actions/workflows/ci.yaml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://codecov.io/gh/oxia-db/oxia-client-go"><img src="https://codecov.io/gh/oxia-db/oxia-client-go/branch/main/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://pkg.go.dev/github.com/oxia-db/oxia-client-go"><img src="https://pkg.go.dev/badge/github.com/oxia-db/oxia-client-go.svg" alt="Go Reference"></a>
+  <a href="https://github.com/oxia-db/oxia-client-go/releases"><img src="https://img.shields.io/github/v/release/oxia-db/oxia-client-go" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
+</p>
 
-The client moved here from the [oxia](https://github.com/oxia-db/oxia) repository, with its history.
-
-## Usage
-
-```go
-import "github.com/oxia-db/oxia-client-go"
-
-client, err := oxia.NewSyncClient("localhost:6648")
-if err != nil {
-	return err
-}
-defer client.Close()
-
-_, _, err = client.Put(ctx, "/my-key", []byte("value"))
-```
-
-The package name is `oxia`. See the [user guide](https://oxia-db.github.io/docs/clients/go) for more. To move from
-`github.com/oxia-db/oxia/oxia`, see [MIGRATION.md](MIGRATION.md).
-
-## Development
+<p align="center">
+  <a href="https://oxia-db.github.io/docs/clients/go"><b>Documentation</b></a>
+  · <a href="https://oxia-db.github.io/docs/getting-started">Getting started</a>
+  · <a href="https://pkg.go.dev/github.com/oxia-db/oxia-client-go">API reference</a>
+  · <a href="MIGRATION.md">Migration</a>
+</p>
 
 ```bash
-make build
-make test
-make test-integration # needs Docker
-make check-coverage
-make lint
-make license-check
+go get github.com/oxia-db/oxia-client-go
 ```
-
-Commits must be signed off (`git commit -s`), see the
-[contribution guide](https://github.com/oxia-db/oxia/blob/main/CONTRIBUTING.md).
-
-## License
-
-[Apache License 2.0](LICENSE)
