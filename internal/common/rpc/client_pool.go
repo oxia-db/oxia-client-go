@@ -110,11 +110,14 @@ func (cp *clientPool) getConnectionFromPool(target string) (grpc.ClientConnInter
 	if ok {
 		return cnx, nil
 	}
+	return cp.getOrCreateConnection(target)
+}
 
+func (cp *clientPool) getOrCreateConnection(target string) (grpc.ClientConnInterface, error) {
 	cp.Lock()
 	defer cp.Unlock()
 
-	cnx, ok = cp.connections[target]
+	cnx, ok := cp.connections[target]
 	if ok {
 		return cnx, nil
 	}
