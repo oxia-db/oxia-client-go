@@ -21,49 +21,61 @@ import (
 	"github.com/oxia-db/oxia-client-go/internal/client"
 )
 
-// Cache provides a view of the data stored in Oxia that is locally cached.
+// Cache reads records through a local cache of their deserialized values.
 //
-// The cached values are automatically updated when there are updates or
-// deletions.
-// The cache is storing de-serialized object.
+// The notifications of the namespace remove the records that changed from the
+// cache, shortly after the changes: a Get can return an old value until then.
+// The values stay in the cache for at most 5 minutes. A Get also caches that a
+// record doesn't exist.
+//
+// A cached value is shared by all the calls that return it: don't modify it, for
+// example when Value is a pointer or a map.
+//
+// The cache looks records up by their key only: it doesn't find the records
+// that were written with a [PartitionKey].
+//
+// A Cache can be shared across goroutines.
 type Cache[Value any] interface {
+	// Closer closes the cache, and leaves the [SyncClient] open. Closing the
+	// client also closes the cache.
 	io.Closer
 
-	// Put Associates a value with a key
+	// Put serializes the value and associates it with the key, as
+	// [SyncClient.Put] does with the same options. It returns the key and the
+	// version of the record.
 	//
-	// There are few options that can be passed to the Put operation:
-	//  - The Put operation can be made conditional on that the record hasn't changed from
-	//    a specific existing version by passing the [ExpectedVersionId] option.
-	//  - Client can assert that the record does not exist by passing [ExpectedRecordNotExists]
-	//  - Client can create an ephemeral record with [Ephemeral]
-	//
-	// Returns a [Version] object that contains information about the newly updated record
-	// Returns [ErrorUnexpectedVersionId] if the expected version id does not match the
-	// current version id of the record
+	// The key is removed from the cache, and not updated: the next Get loads it.
 	Put(ctx context.Context, key string, value Value, options ...PutOption) (string, Version, error)
 
-	// ReadModifyUpdate applies atomically the result of the `modifyFunc` argument into
-	// the database.
-	// The `modifyFunc` will be pass the current value and will return the modified value
+	// ReadModifyUpdate replaces the value of the record with the result of
+	// modifyFunc, atomically. modifyFunc receives the current value, or an empty
+	// [Optional] if the record doesn't exist, which is then created.
+	//
+	// When another writer changes the record in the meantime, modifyFunc is
+	// called again, after a delay, with the value read again: it can be called
+	// many times, and must not have side effects. An error of modifyFunc is
+	// returned without a write.
 	ReadModifyUpdate(ctx context.Context, key string, modifyFunc ModifyFunc[Value]) error
 
-	// Delete removes the key and its associated value from the data store.
-	//
-	// The Delete operation can be made conditional on that the record hasn't changed from
-	// a specific existing version by passing the [ExpectedVersionId] option.
-	// Returns [ErrorUnexpectedVersionId] if the expected version id does not match the
-	// current version id of the record
+	// Delete deletes the record and removes it from the cache, as
+	// [SyncClient.Delete] does with the same options.
 	Delete(ctx context.Context, key string, options ...DeleteOption) error
 
-	// Get returns the value associated with the specified key.
-	// In addition to the value, a version object is also returned, with information
-	// about the record state.
-	// Returns ErrorKeyNotFound if the record does not exist
+	// Get returns the value of the record and its version, from the cache or,
+	// if it isn't there, from the server.
+	//
+	// It fails with [ErrKeyNotFound] if the record doesn't exist.
 	Get(ctx context.Context, key string) (Value, Version, error)
 }
 
-// NewCache creates a new cache object for a specific type
-// Uses the `serializeFunc` and `deserializeFunc` for SerDe.
+// NewCache creates a [Cache] of the values of type T, which are converted to
+// and from bytes with serializeFunc and deserializeFunc:
+//
+//	cache, err := oxia.NewCache[Config](client, json.Marshal, json.Unmarshal)
+//
+// The client must come from [NewSyncClient]. The namespace must have its
+// notifications enabled. The caches of a client share one subscription to them,
+// which the first NewCache waits for.
 func NewCache[T any](syncClient SyncClient, serializeFunc SerializeFunc, deserializeFunc DeserializeFunc) (Cache[T], error) {
 	return client.NewCache[T](syncClient, serializeFunc, deserializeFunc)
 }
