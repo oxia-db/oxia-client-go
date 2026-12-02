@@ -263,9 +263,11 @@ func (cs *clientSession) executeWithId(callback func(int64, error)) error {
 		callback(cs.sessionId, nil)
 		cs.Unlock()
 	case <-cs.ctx.Done():
-		if cs.ctx.Err() != nil && !errors.Is(cs.ctx.Err(), context.Canceled) {
-			callback(-1, cs.ctx.Err())
+		err := cs.ctx.Err()
+		if errors.Is(err, context.Canceled) {
+			err = ErrShuttingDown
 		}
+		callback(-1, err)
 	}
 	return nil
 }
@@ -308,6 +310,9 @@ func (cs *clientSession) createSession() error {
 		ClientIdentity:   cs.sessions.clientIdentity,
 		SessionTimeoutMs: uint32(cs.sessions.clientOpts.sessionTimeout.Milliseconds()),
 	})
+	if errors.Is(err, constant.ErrInvalidSessionTimeout) {
+		return backoff.Permanent(err)
+	}
 	if err != nil {
 		return err
 	}

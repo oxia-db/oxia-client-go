@@ -421,8 +421,8 @@ func TestSessionsFollowSplitsSkipsSessionNotEstablished(t *testing.T) {
 }
 
 // The operations waiting for a session fail once the client context expires,
-// but not when the client is closed.
-func TestClientSessionExecuteWithIdFailsWhenContextExpires(t *testing.T) {
+// or the client is closed.
+func TestClientSessionExecuteWithIdFailsWhenContextEnds(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
 	s := newSessions(expired, &staticShardManager{shards: []int64{0}}, &sessionsTestRpcProvider{},
@@ -442,10 +442,13 @@ func TestClientSessionExecuteWithIdFailsWhenContextExpires(t *testing.T) {
 		clientOptions{requestTimeout: time.Second})
 	cs = s.newClientSession(0)
 	s.cancelSessions()
-	err = cs.executeWithId(func(int64, error) {
-		assert.Fail(t, "the callback of a closed session was invoked")
+	err = cs.executeWithId(func(sessionId int64, err error) {
+		assert.EqualValues(t, -1, sessionId)
+		results = append(results, err)
 	})
-	assert.NoError(t, err)
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.ErrorIs(t, results[1], ErrShuttingDown)
 }
 
 func TestClientSessionClose(t *testing.T) {

@@ -70,8 +70,8 @@ var (
 	// temporary.
 	ErrAborted = client.ErrAborted
 
-	// ErrInvalidSessionTimeout is the error of a server that refuses the timeout
-	// of [WithSessionTimeout].
+	// ErrInvalidSessionTimeout is returned by an [Ephemeral] Put when the server
+	// refuses the timeout of [WithSessionTimeout].
 	ErrInvalidSessionTimeout = client.ErrInvalidSessionTimeout
 
 	// ErrSessionNotFound is the error of a server on which the session of the
@@ -108,7 +108,7 @@ var (
 )
 
 // ErrShuttingDown is returned by the operations that are still pending when the
-// client is closed, and by the ones issued after.
+// client is closed. The ones issued after also fail, possibly with another error.
 var (
 	ErrShuttingDown = client.ErrShuttingDown
 )
