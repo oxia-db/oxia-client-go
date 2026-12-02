@@ -43,41 +43,7 @@ func (c *counter) Add(incr int) {
 
 func NewCounter(name string, description string, unit Unit, labels map[string]any) Counter {
 	return &counter{
-		s: getObservedSum(sumID{name, description, unit, false}).series(labels),
-	}
-}
-
-// UpDownCounter is a counter that is incremented and decremented
-// to report the current state.
-type UpDownCounter interface {
-	Counter
-	Dec()
-	Sub(diff int)
-}
-
-type upDownCounter struct {
-	s *sumSeries
-}
-
-func (c *upDownCounter) Inc() {
-	c.Add(1)
-}
-
-func (c *upDownCounter) Add(incr int) {
-	c.s.add(int64(incr))
-}
-
-func (c *upDownCounter) Dec() {
-	c.Add(-1)
-}
-
-func (c *upDownCounter) Sub(diff int) {
-	c.Add(-diff)
-}
-
-func NewUpDownCounter(name string, description string, unit Unit, labels map[string]any) UpDownCounter {
-	return &upDownCounter{
-		s: getObservedSum(sumID{name, description, unit, true}).series(labels),
+		s: getObservedSum(sumID{name, description, unit}).series(labels),
 	}
 }
 
@@ -93,7 +59,6 @@ type sumID struct {
 	name        string
 	description string
 	unit        Unit
-	upDown      bool
 }
 
 // sumSeries is the cumulative value of one attribute set.
@@ -166,12 +131,7 @@ func getObservedSum(id sumID) *observedSum {
 	unit := metric.WithUnit(string(id.unit))
 	description := metric.WithDescription(id.description)
 	callback := metric.WithInt64Callback(o.observe)
-	var err error
-	if id.upDown {
-		_, err = m.Int64ObservableUpDownCounter(id.name, unit, description, callback)
-	} else {
-		_, err = m.Int64ObservableCounter(id.name, unit, description, callback)
-	}
+	_, err := m.Int64ObservableCounter(id.name, unit, description, callback)
 	panicOnErr(err, id.name)
 	sums[id] = o
 	return o

@@ -44,13 +44,6 @@ func SetMeter(m metric.Meter) {
 	meter = m
 }
 
-func LabelsForShard(namespace string, shard int64) map[string]any {
-	return map[string]any{
-		"shard":          shard,
-		"oxia_namespace": namespace,
-	}
-}
-
 // panicOnErr fails the creation of a metric. The OTel SDK only fails it for a
 // programming error, e.g. an invalid name, so the creators panic rather than
 // make every component handle an error that cannot happen at runtime.
@@ -58,10 +51,6 @@ func panicOnErr(err error, name string) {
 	if err != nil {
 		panic(fmt.Errorf("failed to create metric %s: %w", name, err))
 	}
-}
-
-func getAttrs(labels map[string]any) (options metric.MeasurementOption) {
-	return metric.WithAttributeSet(getAttrSet(labels))
 }
 
 func getAttrSet(labels map[string]any) attribute.Set {

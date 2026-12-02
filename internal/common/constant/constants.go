@@ -14,30 +14,10 @@
 
 package constant
 
-import "time"
-
-const I64NegativeOne int64 = -1
-const I64Zero int64 = 0
-const U32Zero uint32 = 0
-
 const (
-	MetadataTerm              = "term"
-	MetadataNamespace         = "namespace"
-	MetadataShardId           = "shard-id"
-	MetadataSplitHashRangeMin = "split-hash-range-min"
-	MetadataSplitHashRangeMax = "split-hash-range-max"
-	// The hash range of the parent of a split child.
-	MetadataSplitParentHashRangeMin = "split-parent-hash-range-min"
-	MetadataSplitParentHashRangeMax = "split-parent-hash-range-max"
-	MetadataInstanceId              = "instance-id"
-	DefaultNamespace                = "default"
-
-	DefaultPublicPort   = 6648
-	DefaultInternalPort = 6649
-	DefaultAdminPort    = 6651
-
-	MaxSessionTimeout = 5 * time.Minute
-	MinSessionTimeout = 2 * time.Second
+	MetadataNamespace = "namespace"
+	MetadataShardId   = "shard-id"
+	DefaultNamespace  = "default"
 
 	// MaxGrpcFrameSize is the largest gRPC message size allowed by both the client and the server.
 	MaxGrpcFrameSize = 256 * 1024 * 1024

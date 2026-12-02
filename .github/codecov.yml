@@ -12,6 +12,3 @@ comment: false
 
 ignore:
   - "**/*.pb.go"
-  # Depends on the CPU
-  - "internal/common/metric/clock.go"
-  - "internal/common/metric/clock_amd64.go"

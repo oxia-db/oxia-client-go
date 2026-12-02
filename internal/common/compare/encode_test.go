@@ -288,20 +288,6 @@ func TestEncoderNaturalDecodeDoesNotMutateInput(t *testing.T) {
 	assert.Equal(t, originalPlain, plain)
 }
 
-func TestGetEncoder(t *testing.T) {
-	encoder, err := GetEncoder("hierarchical")
-	assert.NoError(t, err)
-	assert.Equal(t, "hierarchical", encoder.Name())
-
-	encoder, err = GetEncoder("natural")
-	assert.NoError(t, err)
-	assert.Equal(t, "natural", encoder.Name())
-
-	encoder, err = GetEncoder("unknown")
-	assert.EqualError(t, err, "unknown encoder unknown")
-	assert.Nil(t, encoder)
-}
-
 func BenchmarkEncoderNaturalDecode(b *testing.B) {
 	internal := []byte("\xff\xffoxia/session/0000000000123456")
 	plain := []byte("/some/regular/application/key-123456")

@@ -17,7 +17,6 @@ package compare
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -409,16 +408,3 @@ func (r naturalPrefixRange) PrevEnd(encodedKey []byte) []byte {
 }
 
 var EncoderNatural Encoder = &encoderNatural{}
-
-// /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-func GetEncoder(name string) (Encoder, error) {
-	switch name {
-	case "hierarchical":
-		return EncoderHierarchical, nil
-	case "natural":
-		return EncoderNatural, nil
-	default:
-		return nil, fmt.Errorf("unknown encoder %s", name)
-	}
-}

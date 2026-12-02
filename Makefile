@@ -27,13 +27,10 @@ test-integration:
 	cd tests && go test -race -coverpkg=github.com/oxia-db/oxia-client-go/... \
 	 -coverprofile=../coverage-integration.out ./...
 
-# The clock has blocks that depend on the CPU (coverage-ignore)
-COVERAGE_EXCLUDE := \.pb\.go:|internal/common/metric/clock(_amd64)?\.go:
-
 # Fails on any block that neither the unit nor the integration tests run
 .PHONY: check-coverage
 check-coverage:
-	@grep -hv '^mode:' coverage.out coverage-integration.out | grep -vE '$(COVERAGE_EXCLUDE)' | awk '{ if ($$NF > 0) hit[$$1] = 1; \
+	@grep -hv '^mode:' coverage.out coverage-integration.out | grep -vE '\.pb\.go:' | awk '{ if ($$NF > 0) hit[$$1] = 1; \
 	else if (!($$1 in hit)) hit[$$1] = 0 } \
 	END { for (b in hit) if (!hit[b]) { print "not covered: " b; n++ } exit n > 0 }'
 
@@ -62,8 +59,9 @@ MODULE := github.com/oxia-db/oxia-client-go
 proto:
 	cd proto && protoc -I . oxia_client_go/*.proto \
 	  --go_out=.. --go_opt=module=$(MODULE) \
-	  --go-grpc_out=.. --go-grpc_opt=module=$(MODULE) \
-	  --go-vtproto_out=.. --go-vtproto_opt=module=$(MODULE),features=marshal+unmarshal+unmarshal_unsafe+size+pool+equal+clone
+	  --go-grpc_out=.. --go-grpc_opt=module=$(MODULE)
+	cd proto && protoc -I . oxia_client_go/client.proto \
+	  --go-vtproto_out=.. --go-vtproto_opt=module=$(MODULE),features=marshal+unmarshal+size
 	sed -i.bak 's#oxia_client_go\.v1\.Oxia#io.oxia.proto.v1.Oxia#g' proto/*_grpc.pb.go
 	rm proto/*_grpc.pb.go.bak
 	protoc-go-inject-tag -input=proto/metadata.pb.go -remove_tag_comment

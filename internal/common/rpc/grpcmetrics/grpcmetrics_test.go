@@ -97,12 +97,8 @@ func newTestClient(t *testing.T) (testpb.TestServiceClient, *sdkmetric.ManualRea
 	reader := withReader(t)
 
 	listener := bufconn.Listen(1024 * 1024)
-	server := grpc.NewServer(
-		grpc.ChainUnaryInterceptor(UnaryServerInterceptor),
-		grpc.ChainStreamInterceptor(StreamServerInterceptor),
-	)
+	server := grpc.NewServer()
 	testpb.RegisterTestServiceServer(server, &testServer{})
-	Register(server)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
@@ -159,11 +155,11 @@ type expected struct {
 	code                    codes.Code
 }
 
-func assertMetrics(t *testing.T, reader *sdkmetric.ManualReader, side string, rpc rpcType, method string,
+func assertMetrics(t *testing.T, reader *sdkmetric.ManualReader, rpc rpcType, method string,
 	e expected) {
 	t.Helper()
 	value := func(name string, labels string) int64 {
-		values, _ := series(t, reader, "grpc_"+side+"_"+name+"_total")
+		values, _ := series(t, reader, "grpc_client_"+name+"_total")
 		return values[labels]
 	}
 	labels := labelSet(rpc, method)
@@ -178,13 +174,11 @@ func TestUnary(t *testing.T) {
 
 	_, err := client.EmptyCall(t.Context(), &testpb.Empty{})
 	require.NoError(t, err)
-	assertMetrics(t, reader, "server", unary, "EmptyCall", expected{started: 1, received: 1, sent: 1, code: codes.OK})
-	assertMetrics(t, reader, "client", unary, "EmptyCall", expected{started: 1, received: 1, sent: 1, code: codes.OK})
+	assertMetrics(t, reader, unary, "EmptyCall", expected{started: 1, received: 1, sent: 1, code: codes.OK})
 
 	_, err = client.UnaryCall(t.Context(), &testpb.SimpleRequest{})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
-	assertMetrics(t, reader, "server", unary, "UnaryCall", expected{started: 1, received: 1, code: codes.InvalidArgument})
-	assertMetrics(t, reader, "client", unary, "UnaryCall", expected{started: 1, sent: 1, code: codes.InvalidArgument})
+	assertMetrics(t, reader, unary, "UnaryCall", expected{started: 1, sent: 1, code: codes.InvalidArgument})
 }
 
 func TestServerStream(t *testing.T) {
@@ -201,9 +195,7 @@ func TestServerStream(t *testing.T) {
 	_, err = stream.Recv()
 	require.ErrorIs(t, err, io.EOF)
 
-	assertMetrics(t, reader, "server", serverStream, "StreamingOutputCall",
-		expected{started: 1, received: 1, sent: 3, code: codes.OK})
-	assertMetrics(t, reader, "client", serverStream, "StreamingOutputCall",
+	assertMetrics(t, reader, serverStream, "StreamingOutputCall",
 		expected{started: 1, received: 3, sent: 1, code: codes.OK})
 }
 
@@ -221,43 +213,42 @@ func TestBidiStream(t *testing.T) {
 	_, err = stream.Recv()
 	require.ErrorIs(t, err, io.EOF)
 
-	assertMetrics(t, reader, "server", bidiStream, "FullDuplexCall",
-		expected{started: 1, received: 2, sent: 2, code: codes.OK})
-	assertMetrics(t, reader, "client", bidiStream, "FullDuplexCall",
+	assertMetrics(t, reader, bidiStream, "FullDuplexCall",
 		expected{started: 1, received: 2, sent: 2, code: codes.OK})
 }
 
-func TestRegisterPreInitializesSeries(t *testing.T) {
-	_, reader := newTestClient(t)
-
-	methods := len(testpb.TestService_ServiceDesc.Methods) + len(testpb.TestService_ServiceDesc.Streams)
-	for name, help := range map[string]string{
-		"grpc_server_started_total":      "Total number of RPCs started on the server.",
-		"grpc_server_msg_sent_total":     "Total number of gRPC stream messages sent by the server.",
-		"grpc_server_msg_received_total": "Total number of RPC stream messages received on the server.",
-	} {
-		values, description := series(t, reader, name)
-		assert.Equal(t, help, description, name)
-		assert.Len(t, values, methods, name)
-	}
-	values, description := series(t, reader, "grpc_server_handled_total")
-	assert.Equal(t, "Total number of RPCs completed on the server, regardless of success or failure.", description)
-	assert.Len(t, values, methods*numCodes)
-	assert.Contains(t, values, labelSet(clientStream, "StreamingInputCall", codes.DataLoss))
-
-	// Client series only appear once a call is made.
-	values, _ = series(t, reader, "grpc_client_started_total")
+func TestDescriptions(t *testing.T) {
+	client, reader := newTestClient(t)
+	values, _ := series(t, reader, "grpc_client_started_total")
 	assert.Empty(t, values)
+
+	_, err := client.EmptyCall(t.Context(), &testpb.Empty{})
+	require.NoError(t, err)
+	for name, expected := range map[string]string{
+		"grpc_client_started_total":      "Total number of RPCs started on the client.",
+		"grpc_client_handled_total":      "Total number of RPCs completed by the client, regardless of success or failure.",
+		"grpc_client_msg_sent_total":     "Total number of gRPC stream messages sent by the client.",
+		"grpc_client_msg_received_total": "Total number of RPC stream messages received by the client.",
+	} {
+		_, description := series(t, reader, name)
+		assert.Equal(t, expected, description, name)
+	}
 }
 
 func TestMethodMetricsHandledWithUnknownCode(t *testing.T) {
 	reader := withReader(t)
 	unknown := codes.Code(100)
 
-	getMethodMetrics(false, unary, "/"+testService+"/EmptyCall").handledWith(status.Error(unknown, "unknown"))
+	getMethodMetrics(unary, "/"+testService+"/EmptyCall").handledWith(status.Error(unknown, "unknown"))
 
-	values, _ := series(t, reader, "grpc_server_handled_total")
+	values, _ := series(t, reader, "grpc_client_handled_total")
 	assert.Equal(t, int64(1), values[labelSet(unary, "EmptyCall", unknown)])
+}
+
+func TestStreamType(t *testing.T) {
+	assert.Equal(t, clientStream, streamType(true, false))
+	assert.Equal(t, serverStream, streamType(false, true))
+	assert.Equal(t, bidiStream, streamType(true, true))
 }
 
 func TestSplitMethodNameWithoutService(t *testing.T) {
@@ -266,19 +257,19 @@ func TestSplitMethodNameWithoutService(t *testing.T) {
 	assert.Equal(t, "unknown", method)
 }
 
-type nopServerStream struct {
-	grpc.ServerStream
+type nopClientStream struct {
+	grpc.ClientStream
 }
 
-func (nopServerStream) SendMsg(any) error { return nil }
+func (nopClientStream) SendMsg(any) error { return nil }
 
 // BenchmarkStreamMsgSent measures the metrics cost of a stream message, whose
 // counter is resolved once per stream.
 func BenchmarkStreamMsgSent(b *testing.B) {
 	withReader(b)
-	stream := &monitoredServerStream{
-		ServerStream: nopServerStream{},
-		metrics:      getMethodMetrics(false, bidiStream, "/replication.OxiaLogReplication/Replicate"),
+	stream := &monitoredClientStream{
+		ClientStream: nopClientStream{},
+		metrics:      getMethodMetrics(bidiStream, "/io.oxia.proto.v1.OxiaClient/WriteStream"),
 	}
 
 	b.Run("stream", func(b *testing.B) {

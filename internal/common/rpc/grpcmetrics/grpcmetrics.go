@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package grpcmetrics provides gRPC client and server interceptors that export
-// the same series as github.com/grpc-ecosystem/go-grpc-prometheus v1.2.0
+// Package grpcmetrics provides gRPC client interceptors that export the
+// same series as github.com/grpc-ecosystem/go-grpc-prometheus v1.2.0
 // through the common/metric counters.
 //
 // The counters of each method are resolved once and cached, so a stream
@@ -47,46 +47,16 @@ const (
 	numCodes = int(codes.Unauthenticated) + 1
 )
 
-type sideNames struct {
-	started, handled, msgReceived, msgSent           string
-	startedHelp, handledHelp, receivedHelp, sentHelp string
-}
-
-var (
-	serverNames = sideNames{
-		started:      "grpc_server_started_total",
-		startedHelp:  "Total number of RPCs started on the server.",
-		handled:      "grpc_server_handled_total",
-		handledHelp:  "Total number of RPCs completed on the server, regardless of success or failure.",
-		msgReceived:  "grpc_server_msg_received_total",
-		receivedHelp: "Total number of RPC stream messages received on the server.",
-		msgSent:      "grpc_server_msg_sent_total",
-		sentHelp:     "Total number of gRPC stream messages sent by the server.",
-	}
-	clientNames = sideNames{
-		started:      "grpc_client_started_total",
-		startedHelp:  "Total number of RPCs started on the client.",
-		handled:      "grpc_client_handled_total",
-		handledHelp:  "Total number of RPCs completed by the client, regardless of success or failure.",
-		msgReceived:  "grpc_client_msg_received_total",
-		receivedHelp: "Total number of RPC stream messages received by the client.",
-		msgSent:      "grpc_client_msg_sent_total",
-		sentHelp:     "Total number of gRPC stream messages sent by the client.",
-	}
-
-	methods = xsync.NewMap[methodKey, *methodMetrics]()
-)
+var methods = xsync.NewMap[methodKey, *methodMetrics]()
 
 type methodKey struct {
-	client     bool
 	rpcType    rpcType
 	fullMethod string
 }
 
-// methodMetrics holds the counters of one method, on one side of the call.
+// methodMetrics holds the counters of one method.
 type methodMetrics struct {
 	labels   map[string]any
-	names    *sideNames
 	started  metric.Counter
 	received metric.Counter
 	sent     metric.Counter
@@ -94,10 +64,6 @@ type methodMetrics struct {
 }
 
 func newMethodMetrics(key methodKey) *methodMetrics {
-	names := &serverNames
-	if key.client {
-		names = &clientNames
-	}
 	service, method := splitMethodName(key.fullMethod)
 	labels := map[string]any{
 		"grpc_type":    string(key.rpcType),
@@ -105,11 +71,13 @@ func newMethodMetrics(key methodKey) *methodMetrics {
 		"grpc_method":  method,
 	}
 	m := &methodMetrics{
-		labels:   labels,
-		names:    names,
-		started:  metric.NewCounter(names.started, names.startedHelp, metric.Dimensionless, labels),
-		received: metric.NewCounter(names.msgReceived, names.receivedHelp, metric.Dimensionless, labels),
-		sent:     metric.NewCounter(names.msgSent, names.sentHelp, metric.Dimensionless, labels),
+		labels: labels,
+		started: metric.NewCounter("grpc_client_started_total",
+			"Total number of RPCs started on the client.", metric.Dimensionless, labels),
+		received: metric.NewCounter("grpc_client_msg_received_total",
+			"Total number of RPC stream messages received by the client.", metric.Dimensionless, labels),
+		sent: metric.NewCounter("grpc_client_msg_sent_total",
+			"Total number of gRPC stream messages sent by the client.", metric.Dimensionless, labels),
 	}
 	for code := range m.handled {
 		m.handled[code] = m.newHandled(codes.Code(code))
@@ -120,11 +88,12 @@ func newMethodMetrics(key methodKey) *methodMetrics {
 func (m *methodMetrics) newHandled(code codes.Code) metric.Counter {
 	labels := maps.Clone(m.labels)
 	labels["grpc_code"] = code.String()
-	return metric.NewCounter(m.names.handled, m.names.handledHelp, metric.Dimensionless, labels)
+	return metric.NewCounter("grpc_client_handled_total",
+		"Total number of RPCs completed by the client, regardless of success or failure.", metric.Dimensionless, labels)
 }
 
-func getMethodMetrics(client bool, t rpcType, fullMethod string) *methodMetrics {
-	key := methodKey{client: client, rpcType: t, fullMethod: fullMethod}
+func getMethodMetrics(t rpcType, fullMethod string) *methodMetrics {
+	key := methodKey{rpcType: t, fullMethod: fullMethod}
 	if m, ok := methods.Load(key); ok {
 		return m
 	}
@@ -143,76 +112,16 @@ func (m *methodMetrics) handledWith(err error) {
 	}
 }
 
-// Register pre-initializes the started, handled (for every code), msg_sent and
-// msg_received series of every method registered on server, so that they are
-// exported with a zero value before the first call.
-func Register(server *grpc.Server) {
-	for service, info := range server.GetServiceInfo() {
-		for _, mi := range info.Methods {
-			m := getMethodMetrics(false, streamType(mi.IsClientStream, mi.IsServerStream), "/"+service+"/"+mi.Name)
-			m.started.Add(0)
-			m.received.Add(0)
-			m.sent.Add(0)
-			for _, c := range m.handled {
-				c.Add(0)
-			}
-		}
-	}
-}
-
-func start(client bool, t rpcType, fullMethod string) *methodMetrics {
-	m := getMethodMetrics(client, t, fullMethod)
+func start(t rpcType, fullMethod string) *methodMetrics {
+	m := getMethodMetrics(t, fullMethod)
 	m.started.Inc()
 	return m
-}
-
-// UnaryServerInterceptor records the metrics of a unary RPC on the server.
-func UnaryServerInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo,
-	handler grpc.UnaryHandler) (any, error) {
-	r := start(false, unary, info.FullMethod)
-	r.received.Inc()
-	resp, err := handler(ctx, req)
-	r.handledWith(err)
-	if err == nil {
-		r.sent.Inc()
-	}
-	return resp, err
-}
-
-// StreamServerInterceptor records the metrics of a streaming RPC on the server.
-func StreamServerInterceptor(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo,
-	handler grpc.StreamHandler) error {
-	r := start(false, streamType(info.IsClientStream, info.IsServerStream), info.FullMethod)
-	err := handler(srv, &monitoredServerStream{ServerStream: ss, metrics: r})
-	r.handledWith(err)
-	return err
-}
-
-type monitoredServerStream struct {
-	grpc.ServerStream
-	metrics *methodMetrics
-}
-
-func (s *monitoredServerStream) SendMsg(m any) error {
-	err := s.ServerStream.SendMsg(m)
-	if err == nil {
-		s.metrics.sent.Inc()
-	}
-	return err
-}
-
-func (s *monitoredServerStream) RecvMsg(m any) error {
-	err := s.ServerStream.RecvMsg(m)
-	if err == nil {
-		s.metrics.received.Inc()
-	}
-	return err
 }
 
 // UnaryClientInterceptor records the metrics of a unary RPC on the client.
 func UnaryClientInterceptor(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
 	invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-	r := start(true, unary, method)
+	r := start(unary, method)
 	r.sent.Inc()
 	err := invoker(ctx, method, req, reply, cc, opts...)
 	if err == nil {
@@ -225,7 +134,7 @@ func UnaryClientInterceptor(ctx context.Context, method string, req, reply any, 
 // StreamClientInterceptor records the metrics of a streaming RPC on the client.
 func StreamClientInterceptor(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string,
 	streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-	r := start(true, streamType(desc.ClientStreams, desc.ServerStreams), method)
+	r := start(streamType(desc.ClientStreams, desc.ServerStreams), method)
 	cs, err := streamer(ctx, desc, cc, method, opts...)
 	if err != nil {
 		r.handledWith(err)
@@ -262,11 +171,9 @@ func (s *monitoredClientStream) RecvMsg(m any) error {
 
 func streamType(isClientStream, isServerStream bool) rpcType {
 	switch {
-	case !isClientStream && !isServerStream:
-		return unary
-	case isClientStream && !isServerStream:
+	case !isServerStream:
 		return clientStream
-	case !isClientStream && isServerStream:
+	case !isClientStream:
 		return serverStream
 	default:
 		return bidiStream
