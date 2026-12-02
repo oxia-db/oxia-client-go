@@ -174,6 +174,30 @@ func TestBatcherCloseWithConcurrentAdds(t *testing.T) {
 	}
 }
 
+func TestBatcherCloseFailsBlockedAdd(t *testing.T) {
+	failed := make(chan error, 1)
+	batcher := &batcherImpl{
+		batchFactory: func() Batch {
+			return &signalingBatch{added: make(chan struct{}, 1), failed: failed}
+		},
+		callC:    make(chan any),
+		closeC:   make(chan bool),
+		addsDone: make(chan struct{}),
+	}
+
+	go batcher.Add(1)
+	require.Eventually(t, func() bool {
+		if batcher.addMu.TryLock() {
+			batcher.addMu.Unlock()
+			return false
+		}
+		return true
+	}, 10*time.Second, time.Millisecond)
+	assert.NoError(t, batcher.Close())
+
+	assert.ErrorIs(t, <-failed, ErrShuttingDown)
+}
+
 func TestBatcherCloseFailsOpenBatch(t *testing.T) {
 	added := make(chan struct{})
 	failed := make(chan error, 1)

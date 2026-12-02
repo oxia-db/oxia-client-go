@@ -126,11 +126,20 @@ func recordsMetrics(t *testing.T, reader sdkmetric.Reader) bool {
 	return false
 }
 
+// putRecorded puts a record, and returns once its metrics are recorded: the client
+// records them after it sends the result, and before it sends the next put.
+func putRecorded(t *testing.T, client oxia.AsyncClient) {
+	t.Helper()
+
+	require.NoError(t, (<-client.Put("a", nil)).Err)
+	require.NoError(t, (<-client.Put("a", nil)).Err)
+}
+
 func TestWithMeterProvider(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	client := newClient(t, electedLeader(t), oxia.WithMeterProvider(provider))
-	require.NoError(t, (<-client.Put("a", nil)).Err)
+	putRecorded(t, client)
 	assert.True(t, recordsMetrics(t, reader))
 }
 
@@ -144,12 +153,12 @@ func TestWithGlobalMeterProvider(t *testing.T) {
 
 	for _, options := range [][]oxia.ClientOption{nil, {oxia.WithMeterProvider(nil)}} {
 		client := newClient(t, electedLeader(t), options...)
-		require.NoError(t, (<-client.Put("a", nil)).Err)
+		putRecorded(t, client)
 		assert.False(t, recordsMetrics(t, reader))
 	}
 
 	client := newClient(t, electedLeader(t), oxia.WithGlobalMeterProvider())
-	require.NoError(t, (<-client.Put("a", nil)).Err)
+	putRecorded(t, client)
 	assert.True(t, recordsMetrics(t, reader))
 }
 
