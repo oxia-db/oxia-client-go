@@ -28,7 +28,7 @@ test-integration:
 	 -coverprofile=../coverage-integration.out ./...
 
 # The clock has blocks that depend on the CPU (coverage-ignore)
-COVERAGE_EXCLUDE := \.pb\.go:|internal/common/metric/clock\.go:
+COVERAGE_EXCLUDE := \.pb\.go:|internal/common/metric/clock(_amd64)?\.go:
 
 # Fails on any block that neither the unit nor the integration tests run
 .PHONY: check-coverage
