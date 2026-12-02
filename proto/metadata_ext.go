@@ -19,6 +19,13 @@ import (
 	"strings"
 )
 
+const (
+	ShardStatusUnknown     = ShardStatus_ShardStatusUnknown
+	ShardStatusSteadyState = ShardStatus_SteadyState
+	ShardStatusElection    = ShardStatus_Election
+	ShardStatusDeleting    = ShardStatus_Deleting
+)
+
 func (ds *DataServerIdentity) GetNameOrDefault() string {
 	if ds == nil {
 		return ""
@@ -79,4 +86,24 @@ func formatKeySortingType(value KeySortingType) string {
 	default:
 		return ""
 	}
+}
+
+func ParseShardStatus(value ShardStatus) ShardStatus {
+	switch value {
+	case ShardStatusSteadyState:
+		return ShardStatusSteadyState
+	case ShardStatusElection:
+		return ShardStatusElection
+	case ShardStatusDeleting:
+		return ShardStatusDeleting
+	default:
+		return ShardStatusUnknown
+	}
+}
+
+func (sm *ShardMetadata) GetStatusOrDefault() ShardStatus {
+	if sm == nil {
+		return ShardStatusUnknown
+	}
+	return ParseShardStatus(sm.GetStatus())
 }

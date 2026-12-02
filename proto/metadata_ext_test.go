@@ -53,3 +53,12 @@ func TestNamespaceKeySortingType(t *testing.T) {
 	_, err = ParseKeySortingType("other")
 	assert.Error(t, err)
 }
+
+func TestShardMetadataGetStatusOrDefault(t *testing.T) {
+	assert.Equal(t, ShardStatusUnknown, (*ShardMetadata)(nil).GetStatusOrDefault())
+	for _, status := range []ShardStatus{
+		ShardStatusUnknown, ShardStatusSteadyState, ShardStatusElection, ShardStatusDeleting,
+	} {
+		assert.Equal(t, status, (&ShardMetadata{Status: status}).GetStatusOrDefault())
+	}
+}
