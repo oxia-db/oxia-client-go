@@ -18,10 +18,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/oxia-db/oxia-client-go/internal"
 	batch2 "github.com/oxia-db/oxia-client-go/internal/common/batch"
 	"github.com/oxia-db/oxia-client-go/internal/metrics"
 	"github.com/oxia-db/oxia-client-go/internal/model"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
 )
 
 // WriteRerouter re-adds the calls of a write batch that failed because its
@@ -34,7 +34,7 @@ type ReadRerouter func([]model.GetCall)
 type BatcherFactory struct {
 	batch2.BatcherFactory
 	Namespace      string
-	Executor       internal.Executor
+	Executor       rpc.Executor
 	RequestTimeout time.Duration
 	Metrics        *metrics.Metrics
 	WriteRerouter  WriteRerouter
@@ -42,7 +42,7 @@ type BatcherFactory struct {
 }
 
 func NewBatcherFactory(
-	executor internal.Executor,
+	executor rpc.Executor,
 	namespace string,
 	batchLinger time.Duration,
 	maxRequestsPerBatch int,

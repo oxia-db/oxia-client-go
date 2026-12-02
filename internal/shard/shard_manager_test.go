@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package shard
 
 import (
 	"context"
@@ -225,7 +225,7 @@ func (s *failingAssignmentsStream) Recv() (*proto.ShardAssignments, error) {
 }
 
 type failingAssignmentsRpcProvider struct {
-	RpcProvider
+	AssignmentsProvider
 	assignments int
 	err         error
 }
@@ -304,7 +304,7 @@ func (s *singleAssignmentsStream) Recv() (*proto.ShardAssignments, error) {
 
 // Sends the given assignments if set, else one shard with the key sorting.
 type singleAssignmentsRpcProvider struct {
-	RpcProvider
+	AssignmentsProvider
 	keySorting  proto.KeySorting
 	assignments *proto.ShardAssignments
 }
@@ -328,7 +328,7 @@ func (p *singleAssignmentsRpcProvider) GetShardAssignments(ctx context.Context, 
 
 func TestShardManagerAsksTheLeadersWhenTheServiceAddressFails(t *testing.T) {
 	provider := &recordingAssignmentsRpcProvider{targets: make(chan string, 10), leader: "leader-1:6648"}
-	s, err := NewShardManager(NewShardStrategy(), provider, "service:6648", "default", time.Second, nil)
+	s, err := NewManager(NewStrategy(), provider, "service:6648", "default", time.Second, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 
@@ -345,7 +345,7 @@ func TestShardManagerKeySorting(t *testing.T) {
 		proto.KeySorting_KEY_SORTING_HIERARCHICAL,
 	} {
 		provider := &singleAssignmentsRpcProvider{keySorting: keySorting}
-		sm, err := NewShardManager(NewShardStrategy(), provider, "localhost:6648", "default", 10*time.Second, nil)
+		sm, err := NewManager(NewStrategy(), provider, "localhost:6648", "default", 10*time.Second, nil)
 		require.NoError(t, err)
 		assert.Equal(t, keySorting, sm.KeySorting())
 		assert.NoError(t, sm.Close())
@@ -354,7 +354,7 @@ func TestShardManagerKeySorting(t *testing.T) {
 
 // Waits for the shard manager to cancel the request of the assignments.
 type pendingAssignmentsRpcProvider struct {
-	RpcProvider
+	AssignmentsProvider
 	canceled chan struct{}
 }
 
@@ -375,7 +375,7 @@ func TestNewShardManagerFailsOnPermanentErrors(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			provider := &failingAssignmentsRpcProvider{err: permanentErr}
-			_, err := NewShardManager(NewShardStrategy(), provider, "localhost:6648", "default", 10*time.Second, nil)
+			_, err := NewManager(NewStrategy(), provider, "localhost:6648", "default", 10*time.Second, nil)
 			assert.ErrorIs(t, err, permanentErr)
 			assert.NotErrorIs(t, err, context.DeadlineExceeded)
 		})
@@ -386,7 +386,7 @@ func TestNewShardManagerFailsOnPermanentErrors(t *testing.T) {
 // to start, and must stop requesting them.
 func TestNewShardManagerStopsReceivingOnTimeout(t *testing.T) {
 	provider := &pendingAssignmentsRpcProvider{canceled: make(chan struct{})}
-	_, err := NewShardManager(NewShardStrategy(), provider, "localhost:6648", "default", 100*time.Millisecond, nil)
+	_, err := NewManager(NewStrategy(), provider, "localhost:6648", "default", 100*time.Millisecond, nil)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 
 	select {
@@ -439,7 +439,7 @@ func TestShardManagerRetriesPermanentErrorsAfterStart(t *testing.T) {
 }
 
 type recordingAssignmentsRpcProvider struct {
-	RpcProvider
+	AssignmentsProvider
 	targets chan string
 	leader  string
 	calls   int

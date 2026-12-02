@@ -31,7 +31,8 @@ import (
 	"github.com/oxia-db/oxia-client-go/internal/common/process"
 	time2 "github.com/oxia-db/oxia-client-go/internal/common/time"
 
-	"github.com/oxia-db/oxia-client-go/internal"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -41,8 +42,8 @@ var errShardSplit = errors.New("oxia: the shard was split")
 
 type notifications struct {
 	multiplexCh  chan *Notification
-	shardManager internal.ShardManager
-	rpcProvider  internal.RpcProvider
+	shardManager shard.Manager
+	rpcProvider  rpc.Provider
 
 	initWaitGroup concurrent.WaitGroup
 	ctx           context.Context
@@ -56,7 +57,7 @@ type notifications struct {
 	cancelMultiplexChanClosed context.CancelFunc
 }
 
-func newNotifications(ctx context.Context, options clientOptions, rpcProvider internal.RpcProvider, shardManager internal.ShardManager) (*notifications, error) {
+func newNotifications(ctx context.Context, options clientOptions, rpcProvider rpc.Provider, shardManager shard.Manager) (*notifications, error) {
 	nm := &notifications{
 		multiplexCh:  make(chan *Notification, 100),
 		shardManager: shardManager,
@@ -71,10 +72,10 @@ func newNotifications(ctx context.Context, options clientOptions, rpcProvider in
 	nm.initWaitGroup = concurrent.NewWaitGroup(len(shards))
 
 	nm.running.Add(len(shards))
-	for _, shard := range shards {
+	for _, shardId := range shards {
 		init := &shardInit{}
 		init.pending.Store(1)
-		newShardNotificationsManager(shard, nm, nil, init)
+		newShardNotificationsManager(shardId, nm, nil, init)
 	}
 
 	go process.DoWithLabels(
@@ -151,9 +152,9 @@ type shardNotificationsManager struct {
 // newShardNotificationsManager starts the subscription to a shard: from the
 // batch after startOffsetExclusive, or from the batch that the subscription
 // receives first, which only initializes it, when startOffsetExclusive is nil.
-func newShardNotificationsManager(shard int64, nm *notifications, startOffsetExclusive *int64, init *shardInit) {
+func newShardNotificationsManager(shardId int64, nm *notifications, startOffsetExclusive *int64, init *shardInit) {
 	snm := &shardNotificationsManager{
-		shard:              shard,
+		shard:              shardId,
 		ctx:                nm.ctx,
 		nm:                 nm,
 		lastOffsetReceived: -1,
@@ -161,7 +162,7 @@ func newShardNotificationsManager(shard int64, nm *notifications, startOffsetExc
 		backoff:            time2.NewBackOffWithInitialInterval(nm.ctx, 1*time.Second),
 		log: slog.With(
 			slog.String("component", "oxia-notifications-manager"),
-			slog.Int64("shard", shard),
+			slog.Int64("shard", shardId),
 		),
 	}
 	if startOffsetExclusive != nil {
@@ -174,7 +175,7 @@ func newShardNotificationsManager(shard int64, nm *notifications, startOffsetExc
 		snm.ctx,
 		map[string]string{
 			"oxia":  "notifications-manager",
-			"shard": fmt.Sprintf("%d", shard),
+			"shard": fmt.Sprintf("%d", shardId),
 		},
 		snm.getNotificationsWithRetries,
 	)
@@ -183,7 +184,7 @@ func newShardNotificationsManager(shard int64, nm *notifications, startOffsetExc
 func (snm *shardNotificationsManager) getNotificationsWithRetries() { //nolint:revive
 	// A change of the shard map ends the wait for the next attempt: it can be
 	// the split of the shard
-	timer := &internal.ShardMapTimer{}
+	timer := &rpc.ShardMapTimer{}
 	attempt := func() error {
 		timer.Changed = snm.nm.shardManager.Changed()
 		return snm.getNotifications()

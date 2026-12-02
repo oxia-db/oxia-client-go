@@ -12,7 +12,7 @@ go mod tidy
 | Before | After |
 |---|---|
 | `github.com/oxia-db/oxia/oxia` | `github.com/oxia-db/oxia-client-go` |
-| `github.com/oxia-db/oxia/oxia/batch` | none, it is internal since v0.20.0. `batch.ErrShuttingDown` is `oxia.ErrShuttingDown` |
+| `github.com/oxia-db/oxia/oxia/batch` | none, it is internal since v0.19.1. `batch.ErrShuttingDown` is `oxia.ErrShuttingDown` |
 | `github.com/oxia-db/oxia/common/auth` | `github.com/oxia-db/oxia-client-go/auth` |
 | `github.com/oxia-db/oxia/common/proto`, for the admin client | `github.com/oxia-db/oxia-client-go/proto` |
 | `constant.ErrNamespaceNotFound` and the other errors of `github.com/oxia-db/oxia/common/constant` | `oxia.ErrNamespaceNotFound`, ... |

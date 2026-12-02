@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package shard
 
-type ShardStrategy interface {
+type Strategy interface {
 	Get(key string) func(Shard) bool
 }
 

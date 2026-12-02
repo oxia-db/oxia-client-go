@@ -12,26 +12,39 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package shard
 
 import (
-	"github.com/oxia-db/oxia-client-go/internal/common/hash"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
-type shardStrategyImpl struct {
-	hashFunc func(string) uint32
-}
-
-func NewShardStrategy() ShardStrategy {
-	return &shardStrategyImpl{
-		hashFunc: hash.Xxh332,
+func TestShardStrategy(t *testing.T) {
+	shardStrategy := &shardStrategyImpl{
+		hashFunc: func(key string) uint32 {
+			return 2
+		},
 	}
-}
+	predicate := shardStrategy.Get("foo")
 
-func (s *shardStrategyImpl) Get(key string) func(Shard) bool {
-	code := s.hashFunc(key)
-	return func(shard Shard) bool {
-		hashRange := shard.HashRange
-		return hashRange.MinInclusive <= code && code <= hashRange.MaxInclusive
+	for _, item := range []struct {
+		minInclusive uint32
+		maxInclusive uint32
+		match        bool
+	}{
+		{1, 3, true},
+		{2, 3, true},
+		{1, 2, true},
+		{1, 1, false},
+		{3, 3, false},
+	} {
+		shard := Shard{
+			HashRange: HashRange{
+				MinInclusive: item.minInclusive,
+				MaxInclusive: item.maxInclusive,
+			},
+		}
+		assert.Equal(t, item.match, predicate(shard))
 	}
 }

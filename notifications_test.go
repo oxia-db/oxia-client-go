@@ -29,9 +29,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	time2 "github.com/oxia-db/oxia-client-go/internal/common/time"
+	"github.com/oxia-db/oxia-client-go/internal/rpc"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -65,7 +66,7 @@ func TestNotificationsClose(t *testing.T) {
 }
 
 type notificationsTestShardManager struct {
-	internal.ShardManager
+	shard.Manager
 	sync.Mutex
 	shards     []int64
 	successors map[int64][]int64
@@ -80,16 +81,16 @@ func (m *notificationsTestShardManager) GetAll() []int64 {
 
 func (*notificationsTestShardManager) Leader(int64) string { return "server-1" }
 
-func (m *notificationsTestShardManager) Exists(shard int64) bool {
+func (m *notificationsTestShardManager) Exists(shardId int64) bool {
 	m.Lock()
 	defer m.Unlock()
-	return slices.Contains(m.shards, shard)
+	return slices.Contains(m.shards, shardId)
 }
 
-func (m *notificationsTestShardManager) GetSuccessors(shard int64) []int64 {
+func (m *notificationsTestShardManager) GetSuccessors(shardId int64) []int64 {
 	m.Lock()
 	defer m.Unlock()
-	return m.successors[shard]
+	return m.successors[shardId]
 }
 
 func (m *notificationsTestShardManager) Changed() <-chan struct{} {
@@ -102,14 +103,14 @@ func (m *notificationsTestShardManager) Changed() <-chan struct{} {
 }
 
 // split replaces the shard with its successors in the shard map.
-func (m *notificationsTestShardManager) split(shard int64, successors ...int64) {
+func (m *notificationsTestShardManager) split(shardId int64, successors ...int64) {
 	m.Lock()
 	defer m.Unlock()
-	m.shards = append(slices.DeleteFunc(m.shards, func(s int64) bool { return s == shard }), successors...)
+	m.shards = append(slices.DeleteFunc(m.shards, func(s int64) bool { return s == shardId }), successors...)
 	if m.successors == nil {
 		m.successors = map[int64][]int64{}
 	}
-	m.successors[shard] = successors
+	m.successors[shardId] = successors
 	if m.changed != nil {
 		close(m.changed)
 	}
@@ -148,7 +149,7 @@ func (s *notificationsTestScriptedStream) Recv() (*proto.NotificationBatch, erro
 }
 
 type notificationsTestRpcProvider struct {
-	internal.RpcProvider
+	rpc.Provider
 	failures atomic.Int32 // Number of initial GetNotifications calls that will fail
 	err      error
 	attempts atomic.Int32
@@ -265,7 +266,7 @@ func TestNotificationsReceivedBatchLogsAtDebugLevel(t *testing.T) {
 // each one at the offset it starts from, or at the shard's commit offset 0, and
 // lets the test send the next batches, or fail the stream.
 type notificationsTestServer struct {
-	internal.RpcProvider
+	rpc.Provider
 	sync.Mutex
 	// The offset that the next subscription to a shard is confirmed at, if not
 	// the one it starts from
@@ -319,28 +320,28 @@ func (s *notificationsTestServer) GetNotifications(ctx context.Context, _ string
 }
 
 // leaveUnconfirmed has the test confirm the subscriptions to the shard.
-func (s *notificationsTestServer) leaveUnconfirmed(shard int64) {
+func (s *notificationsTestServer) leaveUnconfirmed(shardId int64) {
 	s.Lock()
 	defer s.Unlock()
-	s.unconfirmed[shard] = true
+	s.unconfirmed[shardId] = true
 }
 
-func (s *notificationsTestServer) confirmAt(shard int64, offset int64) {
+func (s *notificationsTestServer) confirmAt(shardId int64, offset int64) {
 	s.Lock()
 	defer s.Unlock()
-	s.confirmedOffsets[shard] = offset
+	s.confirmedOffsets[shardId] = offset
 }
 
-func (s *notificationsTestServer) reject(shard int64, err error) {
+func (s *notificationsTestServer) reject(shardId int64, err error) {
 	s.Lock()
 	defer s.Unlock()
-	s.rejections[shard] = err
+	s.rejections[shardId] = err
 }
 
-func (s *notificationsTestServer) attemptsOn(shard int64) int {
+func (s *notificationsTestServer) attemptsOn(shardId int64) int {
 	s.Lock()
 	defer s.Unlock()
-	return s.attempts[shard]
+	return s.attempts[shardId]
 }
 
 func (s *notificationsTestServer) nextSubscription(t *testing.T) *notificationsTestSubscription {

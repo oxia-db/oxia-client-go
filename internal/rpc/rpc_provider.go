@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package internal
+package rpc
 
 import (
 	"context"
@@ -34,8 +34,9 @@ import (
 	"github.com/oxia-db/oxia-client-go/auth"
 	"github.com/oxia-db/oxia-client-go/internal/common/constant"
 	"github.com/oxia-db/oxia-client-go/internal/common/failpoint"
-	"github.com/oxia-db/oxia-client-go/internal/common/rpc"
+	commonrpc "github.com/oxia-db/oxia-client-go/internal/common/rpc"
 	commontime "github.com/oxia-db/oxia-client-go/internal/common/time"
+	"github.com/oxia-db/oxia-client-go/internal/shard"
 	"github.com/oxia-db/oxia-client-go/proto"
 )
 
@@ -49,7 +50,7 @@ const connectTimeout = 3 * time.Second
 // while one is being elected. As an Unavailable status, it is retried by the shard requests only.
 var errShardHasNoLeader = status.Error(codes.Unavailable, "oxia: shard has no leader")
 
-type RpcProvider interface {
+type Provider interface {
 	Executor
 	io.Closer
 
@@ -62,9 +63,9 @@ type RpcProvider interface {
 }
 
 type rpcProvider struct {
-	clientPool           rpc.ClientPool
+	clientPool           commonrpc.ClientPool
 	serviceAddress       string
-	shardManagerSupplier func() ShardManager
+	shardManagerSupplier func() shard.Manager
 	writeStreamsMutex    sync.RWMutex
 	writeStreams         map[int64]*streamWrapper
 
@@ -73,15 +74,15 @@ type rpcProvider struct {
 	failpoints *failpoint.Failpoints
 }
 
-func NewRpcProvider(ctx context.Context, namespace string, tlsConf *tls.Config, authentication auth.Authentication,
-	serviceAddress string, shardManagerSupplier func() ShardManager, dialOptions ...grpc.DialOption,
-) RpcProvider {
+func NewProvider(ctx context.Context, namespace string, tlsConf *tls.Config, authentication auth.Authentication,
+	serviceAddress string, shardManagerSupplier func() shard.Manager, dialOptions ...grpc.DialOption,
+) Provider {
 	return newRpcProvider(ctx, namespace, tlsConf, authentication, serviceAddress, shardManagerSupplier, nil,
 		dialOptions...)
 }
 
 func newRpcProvider(ctx context.Context, namespace string, tlsConf *tls.Config, authentication auth.Authentication,
-	serviceAddress string, shardManagerSupplier func() ShardManager, failpoints *failpoint.Failpoints,
+	serviceAddress string, shardManagerSupplier func() shard.Manager, failpoints *failpoint.Failpoints,
 	dialOptions ...grpc.DialOption,
 ) *rpcProvider {
 	// The options of the caller come last, so that they can override the connect timeout
@@ -93,7 +94,7 @@ func newRpcProvider(ctx context.Context, namespace string, tlsConf *tls.Config, 
 		ctx:                  ctx,
 		failpoints:           failpoints,
 		namespace:            namespace,
-		clientPool:           rpc.NewClientPool(tlsConf, authentication, dialOptions...),
+		clientPool:           commonrpc.NewClientPool(tlsConf, authentication, dialOptions...),
 		serviceAddress:       serviceAddress,
 		shardManagerSupplier: shardManagerSupplier,
 		writeStreams:         make(map[int64]*streamWrapper),
@@ -133,7 +134,7 @@ func (p *rpcProvider) getTargetByShard(shardId *int64, hint constant.ErrorMetada
 		return "", constant.ErrShardNotFound
 	}
 
-	if shard, leader, ok := hint.GetLeaderHint(); ok && shard == *shardId {
+	if hintedShard, leader, ok := hint.GetLeaderHint(); ok && hintedShard == *shardId {
 		return leader, nil
 	}
 
@@ -270,7 +271,7 @@ func (p *rpcProvider) GetShardAssignments(ctx context.Context, target string, re
 		if err != nil {
 			return nil, err
 		}
-		return &rpc.OxiaErrorServerStreamingClient[proto.ShardAssignments]{
+		return &commonrpc.OxiaErrorServerStreamingClient[proto.ShardAssignments]{
 			ServerStreamingClient: stream,
 		}, nil
 	})
@@ -341,7 +342,7 @@ func (p *rpcProvider) GetSequenceUpdates(ctx context.Context, target string, req
 		if err != nil {
 			return nil, err
 		}
-		return &rpc.OxiaErrorServerStreamingClient[proto.GetSequenceUpdatesResponse]{
+		return &commonrpc.OxiaErrorServerStreamingClient[proto.GetSequenceUpdatesResponse]{
 			ServerStreamingClient: stream,
 		}, nil
 	})
@@ -357,7 +358,7 @@ func (p *rpcProvider) GetNotifications(ctx context.Context, target string, reque
 		if err != nil {
 			return nil, err
 		}
-		return &rpc.OxiaErrorServerStreamingClient[proto.NotificationBatch]{
+		return &commonrpc.OxiaErrorServerStreamingClient[proto.NotificationBatch]{
 			ServerStreamingClient: stream,
 		}, nil
 	})
