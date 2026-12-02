@@ -656,8 +656,12 @@ func (c *clientImpl) RangeScan(ctx context.Context, minKeyInclusive string, maxK
 		// If the partition key is specified, we only need to make the request to one shard
 		shardId := c.getShardForKey("", opts)
 		go func() {
+			stopped := false
 			c.rangeScanFromShard(ctx, minKeyInclusive, maxKeyExclusive, opts, shardId,
-				func(result GetResult, _ *string) { outCh <- result })
+				func(result GetResult, _ *string) { stopped = stopped || !rangescan.Send(ctx, outCh, result) })
+			if stopped {
+				rangescan.SendLast(outCh, GetResult{Err: ctx.Err()})
+			}
 			close(outCh)
 		}()
 	} else {
@@ -685,7 +689,7 @@ func (c *clientImpl) RangeScan(ctx context.Context, minKeyInclusive string, maxK
 		}
 
 		go func() {
-			rangescan.Merge(c.keyOrder(), channels, outCh)
+			rangescan.Merge(ctx, c.keyOrder(), channels, outCh, func(err error) GetResult { return GetResult{Err: err} })
 
 			// The merge stops at the first error: cancel the scans of the other
 			// shards, and drain the results they wait to send until they end

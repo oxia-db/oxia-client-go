@@ -630,6 +630,39 @@ func TestAsyncClientRangeScanEndsTheOtherShardsAtTheFirstError(t *testing.T) {
 	assertGoroutinesEnd(t, "(*clientImpl).RangeScan")
 }
 
+// Once its context is done, a range scan ends whether its results are read or
+// not, and the last result is the error.
+func TestAsyncClientRangeScanEndsWithItsContext(t *testing.T) {
+	keys := make([]string, 1000)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("key-%04d", i)
+	}
+	for name, options := range map[string][]RangeScanOption{
+		"all-shards": nil,
+		"one-shard":  {PartitionKey("p")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newScanTestClient(&staticExecutor{keys: map[int64][]string{1: keys, 2: keys}}, 1, 2)
+			ctx, cancel := context.WithCancel(context.Background())
+			ch := client.RangeScan(ctx, "a", "z", options...)
+			require.Eventually(t, func() bool { return len(ch) == cap(ch) }, 10*time.Second, time.Millisecond)
+
+			cancel()
+			assertGoroutinesEnd(t, "(*clientImpl).RangeScan")
+
+			var results []GetResult
+			for result := range ch {
+				results = append(results, result)
+			}
+			require.Len(t, results, cap(ch))
+			assert.ErrorIs(t, results[len(results)-1].Err, context.Canceled)
+			for _, result := range results[:len(results)-1] {
+				assert.NoError(t, result.Err)
+			}
+		})
+	}
+}
+
 // A list with EndInclusive fails with ErrEndInclusiveUnsupported unless the
 // leader of every shard includes the end of the range, which it says in all its
 // responses, sending one at least: older servers ignore EndInclusive, and leave

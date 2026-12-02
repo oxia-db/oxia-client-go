@@ -182,8 +182,9 @@ type AsyncClient interface {
 	// the error. The scan of each shard must complete within the timeout of
 	// [WithRequestTimeout], including the time that the caller takes to read.
 	//
-	// To stop early, cancel ctx and read the channel until it is closed: the
-	// goroutines of the scan wait for their results to be read.
+	// To stop early, cancel ctx: the channel is then closed, after a last result
+	// with the error of ctx. Without that, the goroutines of the scan wait for
+	// their results to be read.
 	//
 	// [key sorting]: https://oxia-db.github.io/docs/features/oxia-key-sorting
 	RangeScan(ctx context.Context, minKeyInclusive string, maxKeyExclusive string, options ...RangeScanOption) <-chan GetResult
@@ -324,8 +325,9 @@ type SyncClient interface {
 	// the error. The scan of each shard must complete within the timeout of
 	// [WithRequestTimeout], including the time that the caller takes to read.
 	//
-	// To stop early, cancel ctx and read the channel until it is closed: the
-	// goroutines of the scan wait for their results to be read.
+	// To stop early, cancel ctx: the channel is then closed, after a last result
+	// with the error of ctx. Without that, the goroutines of the scan wait for
+	// their results to be read.
 	//
 	// [key sorting]: https://oxia-db.github.io/docs/features/oxia-key-sorting
 	RangeScan(ctx context.Context, minKeyInclusive string, maxKeyExclusive string, options ...RangeScanOption) <-chan GetResult

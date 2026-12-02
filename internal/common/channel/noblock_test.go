@@ -27,3 +27,12 @@ func TestPushNoBlock(t *testing.T) {
 	assert.False(t, PushNoBlock(ch, 2))
 	assert.Equal(t, 1, <-ch)
 }
+
+func TestPopNoBlock(t *testing.T) {
+	ch := make(chan int, 1)
+	assert.False(t, PopNoBlock(ch))
+
+	ch <- 1
+	assert.True(t, PopNoBlock(ch))
+	assert.False(t, PopNoBlock(ch))
+}
