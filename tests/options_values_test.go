@@ -27,8 +27,11 @@ import (
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	"github.com/oxia-db/oxia-client-go"
 	"github.com/oxia-db/oxia-client-go/auth"
@@ -270,4 +273,55 @@ func TestInvalidPutOptions(t *testing.T) {
 
 	require.NoError(t, (<-client.Put("a", nil, oxia.SecondaryIndex("tenant", "users/email"))).Err)
 	require.NoError(t, (<-client.Put("a", nil, oxia.SequenceKeysDeltas(1, 0), oxia.PartitionKey("p"))).Err)
+}
+
+func ephemeralPut(client oxia.AsyncClient) <-chan error {
+	result := make(chan error, 1)
+	go func() { result <- (<-client.Put("a", nil, oxia.Ephemeral())).Err }()
+	return result
+}
+
+func nextError(t *testing.T, errs <-chan error) error {
+	t.Helper()
+
+	select {
+	case err := <-errs:
+		return err
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "no result")
+		return nil
+	}
+}
+
+func TestEphemeralPutFailsWhenTheServerRefusesTheSessionTimeout(t *testing.T) {
+	leader := electedLeader(t)
+	leader.createSession = func(context.Context) error {
+		refused, err := status.New(codes.InvalidArgument, "refused").WithDetails(
+			&errdetails.ErrorInfo{Domain: "oxia.io", Reason: "INVALID_SESSION_TIMEOUT"})
+		require.NoError(t, err)
+		return refused.Err()
+	}
+	client := newClient(t, leader, oxia.WithSessionTimeout(time.Second))
+
+	// Each put tries again
+	for range 2 {
+		assert.ErrorIs(t, nextError(t, ephemeralPut(client)), oxia.ErrInvalidSessionTimeout)
+		<-leader.sessions
+	}
+}
+
+func TestEphemeralPutFailsWhenTheClientIsClosed(t *testing.T) {
+	leader := electedLeader(t)
+	leader.createSession = func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	client, err := oxia.NewAsyncClient(leader.address)
+	require.NoError(t, err)
+
+	pending := ephemeralPut(client)
+	<-leader.sessions
+	require.NoError(t, client.Close())
+	assert.ErrorIs(t, nextError(t, pending), oxia.ErrShuttingDown)
+	assert.ErrorIs(t, nextError(t, ephemeralPut(client)), oxia.ErrShuttingDown)
 }

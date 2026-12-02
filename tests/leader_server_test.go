@@ -55,8 +55,10 @@ type leaderServer struct {
 	// The statuses that the operations on the keys answer, and OK by default
 	statuses map[string]proto.Status
 	// The requests of the sessions
-	sessions   chan *proto.CreateSessionRequest
-	heartbeats chan time.Time
+	sessions chan *proto.CreateSessionRequest
+	// Answers the creation of the sessions, if set
+	createSession func(ctx context.Context) error
+	heartbeats    chan time.Time
 	// The notifications that the subscriptions receive, if enabled
 	notifications chan *proto.NotificationBatch
 	subscriptions atomic.Int64
@@ -231,9 +233,14 @@ func (*leaderServer) RangeScan(_ *proto.RangeScanRequest, stream proto.OxiaClien
 	return stream.Send(&proto.RangeScanResponse{})
 }
 
-func (s *leaderServer) CreateSession(_ context.Context, request *proto.CreateSessionRequest) (
+func (s *leaderServer) CreateSession(ctx context.Context, request *proto.CreateSessionRequest) (
 	*proto.CreateSessionResponse, error) {
 	s.sessions <- request
+	if s.createSession != nil {
+		if err := s.createSession(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return &proto.CreateSessionResponse{SessionId: 1}, nil
 }
 
