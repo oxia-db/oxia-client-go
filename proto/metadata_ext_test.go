@@ -61,4 +61,8 @@ func TestShardMetadataGetStatusOrDefault(t *testing.T) {
 	} {
 		assert.Equal(t, status, (&ShardMetadata{Status: status}).GetStatusOrDefault())
 	}
+	for _, status := range []ShardStatus{-1, 4} {
+		assert.Equal(t, ShardStatusUnknown, ParseShardStatus(status))
+		assert.Equal(t, ShardStatusUnknown, (&ShardMetadata{Status: status}).GetStatusOrDefault())
+	}
 }

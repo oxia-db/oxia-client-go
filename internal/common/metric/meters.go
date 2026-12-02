@@ -23,8 +23,10 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// meterName is the instrumentation scope of the oxia metrics.
-const meterName = "oxia"
+// meterName is the instrumentation scope of the client metrics. It must differ
+// from the scope of the server: two copies of an observable instrument in one
+// scope lose the callbacks of one of them.
+const meterName = "oxia_client"
 
 var (
 	meter metric.Meter
