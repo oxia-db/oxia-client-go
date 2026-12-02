@@ -159,6 +159,27 @@ func TestNotificationsOfTheServer(t *testing.T) {
 	}
 }
 
+// A newer server can send a type of notification that the client doesn't know: any
+// record can have changed, and the subscription continues.
+func TestNotificationOfUnknownType(t *testing.T) {
+	leader := electedLeader(t)
+	leader.notifications = make(chan *proto.NotificationBatch, 2)
+	client := newClient(t, leader)
+	notifications, err := client.GetNotifications()
+	require.NoError(t, err)
+
+	unknown, known := "unknown", "known"
+	leader.notifications <- &proto.NotificationBatch{Offset: 1, Notifications: []*proto.NotificationEntry{
+		{Key: &unknown, Value: &proto.Notification{Type: 100, VersionId: new(int64)}},
+	}}
+	leader.notifications <- &proto.NotificationBatch{Offset: 2, Notifications: []*proto.NotificationEntry{
+		{Key: &known, Value: &proto.Notification{VersionId: new(int64)}},
+	}}
+
+	assert.Equal(t, &oxia.Notification{Type: oxia.NotificationsMissed, VersionId: -1}, <-notifications.Ch())
+	assert.Equal(t, &oxia.Notification{Type: oxia.KeyCreated, Key: known}, <-notifications.Ch())
+}
+
 type otherClient struct {
 	oxia.SyncClient
 }

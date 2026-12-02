@@ -655,9 +655,10 @@ func TestConvertNotificationType(t *testing.T) {
 		proto.NotificationType_KEY_DELETED:       KeyDeleted,
 		proto.NotificationType_KEY_RANGE_DELETED: KeyRangeRangeDeleted,
 	} {
-		assert.Equal(t, expected, convertNotificationType(protoType))
+		notificationType, known := convertNotificationType(protoType)
+		assert.Equal(t, expected, notificationType)
+		assert.True(t, known)
 	}
-	assert.PanicsWithValue(t, "Invalid notification type", func() {
-		convertNotificationType(proto.NotificationType(100))
-	})
+	_, known := convertNotificationType(proto.NotificationType(100))
+	assert.False(t, known)
 }

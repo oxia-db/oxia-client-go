@@ -405,28 +405,32 @@ func (snm *shardNotificationsManager) notifyMissed(fromExclusive int64, toInclus
 	return snm.deliver(&Notification{Type: NotificationsMissed, VersionId: -1})
 }
 
-func convertNotificationType(t proto.NotificationType) NotificationType {
+func convertNotificationType(t proto.NotificationType) (_ NotificationType, known bool) {
 	switch t {
 	case proto.NotificationType_KEY_CREATED:
-		return KeyCreated
+		return KeyCreated, true
 	case proto.NotificationType_KEY_MODIFIED:
-		return KeyModified
+		return KeyModified, true
 	case proto.NotificationType_KEY_DELETED:
-		return KeyDeleted
+		return KeyDeleted, true
 	case proto.NotificationType_KEY_RANGE_DELETED:
-		return KeyRangeRangeDeleted
+		return KeyRangeRangeDeleted, true
 	default:
-		panic("Invalid notification type")
+		return NotificationsMissed, false
 	}
 }
 
 func convertNotification(key string, n *proto.Notification) *Notification {
+	notificationType, known := convertNotificationType(n.Type)
+	if !known {
+		return &Notification{Type: NotificationsMissed, VersionId: -1}
+	}
 	versionId := int64(-1)
 	if n.VersionId != nil {
 		versionId = *n.VersionId
 	}
 	return &Notification{
-		Type:        convertNotificationType(n.Type),
+		Type:        notificationType,
 		Key:         key,
 		VersionId:   versionId,
 		KeyRangeEnd: n.GetKeyRangeLast(),
