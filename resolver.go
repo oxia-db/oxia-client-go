@@ -43,7 +43,7 @@ type ServiceResolver interface {
 // overloading the server with requests. If a resolver is certain that
 // reresolving will not change the result, e.g. because it is
 // a watch-based resolver, returned errors can be ignored.
-type AddressUpdater = client.AddressUpdater
+type AddressUpdater func(addresses []string) error
 
 // WithDialResolver configures the client to use a custom ServiceResolver
 // for discovering server addresses.
@@ -55,7 +55,15 @@ func WithDialResolver(sr ServiceResolver) ClientOption {
 		if sr.Scheme() == "" {
 			return options, errors.New("ServiceResolver.Scheme() must not be empty")
 		}
-		options.Resolver = sr
+		options.Resolver = resolver{sr}
 		return options, nil
 	})
+}
+
+type resolver struct {
+	ServiceResolver
+}
+
+func (r resolver) Resolve(endpoint string, updater func(addresses []string) error) {
+	r.ServiceResolver.Resolve(endpoint, updater)
 }

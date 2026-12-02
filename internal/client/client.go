@@ -374,7 +374,3 @@ var (
 // ErrShuttingDown is returned by the operations that are still pending when the
 // client is closed.
 var ErrShuttingDown = commonbatch.ErrShuttingDown
-
-type Failure int
-
-const DizzyShardManager Failure = 1

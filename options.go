@@ -16,6 +16,7 @@ package oxia
 
 import (
 	"crypto/tls"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -187,7 +188,7 @@ func WithAuthentication(authentication auth.Authentication) ClientOption {
 
 func WithFailureInjection(failures []Failure) ClientOption {
 	return clientOptionFunc(func(options client.Options) (client.Options, error) {
-		options.FailureInjection = failures
+		options.DizzyShardManager = slices.Contains(failures, DizzyShardManager)
 		return options, nil
 	})
 }

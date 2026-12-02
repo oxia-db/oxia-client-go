@@ -37,7 +37,7 @@ func TestWithDialResolver(t *testing.T) {
 		WithDialResolver(r),
 	)
 	require.NoError(t, err)
-	assert.Equal(t, r, options.Resolver)
+	assert.Equal(t, resolver{r}, options.Resolver)
 }
 
 func TestWithDialResolver_NotSet(t *testing.T) {
@@ -134,7 +134,7 @@ func TestWithSessionKeepAliveTicker(t *testing.T) {
 func TestWithFailureInjection(t *testing.T) {
 	options, err := newClientOptions("localhost:6648", WithFailureInjection([]Failure{DizzyShardManager}))
 	require.NoError(t, err)
-	assert.Contains(t, options.FailureInjection, DizzyShardManager)
+	assert.True(t, options.DizzyShardManager)
 }
 
 // The errors of all the invalid options are reported.

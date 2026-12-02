@@ -108,7 +108,7 @@ type Options struct {
 	TLS                    *tls.Config
 	Authentication         auth.Authentication
 	SessionKeepAliveTicker time.Duration
-	FailureInjection       []Failure
+	DizzyShardManager      bool
 	Resolver               ServiceResolver
 }
 

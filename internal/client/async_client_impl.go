@@ -17,7 +17,6 @@ package client
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 	"unicode/utf8"
 
@@ -87,7 +86,7 @@ func NewAsyncClient(options Options) (AsyncClient, error) {
 		return batcherFactory.NewWriteBatcher(ctx, shard, options.MaxBatchSize)
 	}, c.forwardWrite)
 
-	if slices.Contains(options.FailureInjection, DizzyShardManager) {
+	if options.DizzyShardManager {
 		shardManager, err = shard.NewDizzyManager(shard.NewStrategy(), rpcProvider, options.ServiceAddress,
 			options.Namespace, options.RequestTimeout, c.writeBatchManager.ShardsReplaced)
 	} else {

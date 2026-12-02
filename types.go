@@ -130,8 +130,6 @@ const (
 //	}
 type Notification = client.Notification
 
-type Failure = client.Failure
+type Failure int
 
-const (
-	DizzyShardManager = client.DizzyShardManager
-)
+const DizzyShardManager Failure = 1
