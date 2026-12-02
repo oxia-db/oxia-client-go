@@ -26,10 +26,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc"
 
+	"github.com/oxia-db/oxia-client-go/internal"
 	"github.com/oxia-db/oxia/common/constant"
 	"github.com/oxia-db/oxia/common/proto"
 	time2 "github.com/oxia-db/oxia/common/time"
-	"github.com/oxia-db/oxia/oxia/internal"
 )
 
 type sequenceUpdatesTestShardManager struct {

@@ -25,12 +25,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	commonbatch "github.com/oxia-db/oxia-client-go/batch"
+	"github.com/oxia-db/oxia-client-go/internal"
+	"github.com/oxia-db/oxia-client-go/internal/batch"
+	"github.com/oxia-db/oxia-client-go/internal/model"
 	"github.com/oxia-db/oxia/common/constant"
 	"github.com/oxia-db/oxia/common/proto"
-	commonbatch "github.com/oxia-db/oxia/oxia/batch"
-	"github.com/oxia-db/oxia/oxia/internal"
-	"github.com/oxia-db/oxia/oxia/internal/batch"
-	"github.com/oxia-db/oxia/oxia/internal/model"
 )
 
 type capturingGetBatcher struct {
@@ -783,7 +783,7 @@ func newScanTestClient(executor *staticExecutor, shards ...int64) *clientImpl {
 func assertGoroutinesEnd(t *testing.T, function string) {
 	t.Helper()
 
-	createdBy := "created by github.com/oxia-db/oxia/oxia." + function + " in goroutine"
+	createdBy := "created by github.com/oxia-db/oxia-client-go." + function + " in goroutine"
 	assert.Eventually(t, func() bool {
 		var stacks strings.Builder
 		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)

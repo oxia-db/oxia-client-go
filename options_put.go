@@ -19,7 +19,7 @@ import (
 
 	"github.com/pkg/errors"
 
-	"github.com/oxia-db/oxia/oxia/internal/model"
+	"github.com/oxia-db/oxia-client-go/internal/model"
 )
 
 type putOptions struct {

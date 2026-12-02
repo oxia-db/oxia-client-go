@@ -22,12 +22,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oxia-db/oxia/oxia/batch"
+	"github.com/oxia-db/oxia-client-go/batch"
 
+	"github.com/oxia-db/oxia-client-go/internal/metrics"
+	"github.com/oxia-db/oxia-client-go/internal/model"
 	"github.com/oxia-db/oxia/common/constant"
 	"github.com/oxia-db/oxia/common/proto"
-	"github.com/oxia-db/oxia/oxia/internal/metrics"
-	"github.com/oxia-db/oxia/oxia/internal/model"
 )
 
 var ErrRequestTooLarge = errors.New("put request is too large")

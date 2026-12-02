@@ -20,7 +20,7 @@ import (
 
 	"go.uber.org/multierr"
 
-	"github.com/oxia-db/oxia/oxia/internal/model"
+	"github.com/oxia-db/oxia-client-go/internal/model"
 )
 
 type syncClientImpl struct {

@@ -1,4 +1,4 @@
-module github.com/oxia-db/oxia/oxia
+module github.com/oxia-db/oxia-client-go
 
 go 1.27
 
@@ -7,7 +7,7 @@ require (
 	github.com/dgraph-io/ristretto v0.2.0
 	github.com/emirpasic/gods/v2 v2.0.0-alpha
 	github.com/google/uuid v1.6.0
-	github.com/oxia-db/oxia/common v0.18.0
+	github.com/oxia-db/oxia/common v0.18.1-0.20261201222510-15b003b66383
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
