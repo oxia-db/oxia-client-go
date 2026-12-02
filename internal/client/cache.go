@@ -18,6 +18,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -178,19 +179,28 @@ func newCache[T any](cm *cacheManager, serializeFunc SerializeFunc, deserializeF
 	if err != nil {
 		return nil, err
 	}
+	cache.onClose = func() { cm.remove(cache) }
 	cm.caches = append(cm.caches, cache)
 	return cache, nil
+}
+
+func (cm *cacheManager) remove(cache internalCache) {
+	cm.Lock()
+	defer cm.Unlock()
+	cm.caches = slices.DeleteFunc(cm.caches, func(c internalCache) bool { return c == cache })
 }
 
 func (cm *cacheManager) Close() error {
 	cm.cancel()
 
 	cm.Lock()
-	defer cm.Unlock()
+	caches := slices.Clone(cm.caches)
+	cm.Unlock()
 
 	err := cm.notifications.Close()
 
-	for _, c := range cm.caches {
+	// Each cache removes itself from the manager
+	for _, c := range caches {
 		err = multierr.Append(err, c.Close())
 	}
 
@@ -209,6 +219,7 @@ type cacheImpl[Value any] struct {
 	serializeFunc   SerializeFunc
 	deserializeFunc DeserializeFunc
 	valueCache      *ristretto.Cache
+	onClose         func()
 
 	// The keys that Get is loading from the server, with their evictions: a key
 	// evicted while it loads can have changed after the server read the record,
@@ -424,9 +435,12 @@ func (c *cacheImpl[Value]) ReadModifyUpdate(ctx context.Context, key string, mod
 
 func (c *cacheImpl[Value]) Close() error {
 	c.Lock()
-	defer c.Unlock()
-
 	c.valueCache.Close()
+	c.Unlock()
+
+	if c.onClose != nil {
+		c.onClose()
+	}
 	return nil
 }
 

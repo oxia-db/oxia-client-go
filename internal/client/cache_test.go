@@ -341,6 +341,23 @@ func TestNewCacheFailsWhenTheValueCacheFails(t *testing.T) {
 }
 
 // The cache manager stops once the notifications end.
+// A closed cache is released, while its manager keeps running for the others.
+func TestCacheManagerReleasesTheClosedCaches(t *testing.T) {
+	cm := &cacheManager{notifications: &testNotifications{ch: make(chan *Notification)}}
+	cm.ctx, cm.cancel = context.WithCancel(t.Context())
+	first, err := newCache[string](cm, json.Marshal, json.Unmarshal)
+	require.NoError(t, err)
+	second, err := newCache[string](cm, json.Marshal, json.Unmarshal)
+	require.NoError(t, err)
+
+	require.NoError(t, first.Close())
+	require.NoError(t, first.Close())
+	assert.Equal(t, []internalCache{second.(internalCache)}, cm.caches)
+
+	assert.NoError(t, cm.Close())
+	assert.Empty(t, cm.caches)
+}
+
 func TestCacheManagerStopsWhenNotificationsEnd(t *testing.T) {
 	notifications := &testNotifications{ch: make(chan *Notification)}
 	cm, err := newCacheManager(newSyncClient(&neverCompleteAsyncClient{notifications: notifications}), nil)
