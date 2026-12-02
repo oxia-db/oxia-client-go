@@ -1,0 +1,51 @@
+# Copyright 2023-2026 The Oxia Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+.PHONY: build
+build:
+	go build ./...
+
+.PHONY: test
+test:
+	go test -race -coverpkg=./... -coverprofile=coverage.out ./...
+
+# The integration tests run an Oxia server in a container: set OXIA_IMAGE to
+# choose its image
+.PHONY: test-integration
+test-integration:
+	cd tests && go test -race -coverpkg=github.com/oxia-db/oxia-client-go/... \
+	 -coverprofile=../coverage-integration.out ./...
+
+# Fails on any block that neither the unit nor the integration tests run
+.PHONY: check-coverage
+check-coverage:
+	@grep -hv '^mode:' coverage.out coverage-integration.out | awk '{ if ($$NF > 0) hit[$$1] = 1; \
+	else if (!($$1 in hit)) hit[$$1] = 0 } \
+	END { for (b in hit) if (!hit[b]) { print "not covered: " b; n++ } exit n > 0 }'
+
+.PHONY: lint
+lint:
+	golangci-lint run ./...
+	cd tests && golangci-lint run ./...
+	go vet -tags disable_trap -stdmethods=false ./...
+
+.PHONY: license-check
+license-check:
+	@command -v go-license > /dev/null || go install github.com/palantir/go-license@latest
+	find . -type f -name '*.go' | grep -v '.pb.go' | xargs go-license --config=.github/license.yml --verify
+
+.PHONY: license-format
+license-format:
+	@command -v go-license > /dev/null || go install github.com/palantir/go-license@latest
+	find . -type f -name '*.go' | grep -v '.pb.go' | xargs go-license --config=.github/license.yml

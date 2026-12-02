@@ -720,6 +720,12 @@ func TestAdminClientSplitShardFailsOnServerError(t *testing.T) {
 	assert.Zero(t, result.RightChildShardId)
 }
 
+func TestNewAdminClient(t *testing.T) {
+	admin, err := NewAdminClient("localhost:6651", nil, nil)
+	require.NoError(t, err)
+	assert.NoError(t, admin.Close())
+}
+
 func TestWrapAdminErrorPreservesCause(t *testing.T) {
 	cause := grpcstatus.Error(codes.InvalidArgument, "invalid request")
 
