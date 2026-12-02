@@ -79,6 +79,12 @@ func TestGetCallEmptyPartitionKey(t *testing.T) {
 	assert.Equal(t, partitionKey, call.PartitionKeyOrKey())
 }
 
+func TestPutCallPartitionKeyOrKey(t *testing.T) {
+	partitionKey := "partition-key"
+	assert.Equal(t, partitionKey, PutCall{Key: "key", PartitionKey: &partitionKey}.PartitionKeyOrKey())
+	assert.Equal(t, "key", PutCall{Key: "key"}.PartitionKeyOrKey())
+}
+
 func TestInOpIndexOrder(t *testing.T) {
 	calls := InOpIndexOrder(
 		[]PutCall{{Key: "put-0", OpIndex: 0}, {Key: "put-2", OpIndex: 2}},
