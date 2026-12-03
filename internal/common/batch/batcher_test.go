@@ -198,6 +198,30 @@ func TestBatcherCloseFailsBlockedAdd(t *testing.T) {
 	assert.ErrorIs(t, <-failed, ErrShuttingDown)
 }
 
+// Run picks randomly between the queued calls and the close, so the queue is
+// long enough for some calls to always be left when it picks the close.
+func TestBatcherCloseFailsQueuedCalls(t *testing.T) {
+	const calls = 100
+	completed := make(chan struct{}, calls)
+	failed := make(chan error, calls)
+	batcher := &batcherImpl{
+		batchFactory:        func() Batch { return &countingBatch{completed: completed, failed: failed} },
+		callC:               make(chan any, calls),
+		closeC:              make(chan bool),
+		addsDone:            make(chan struct{}),
+		maxRequestsPerBatch: 1,
+	}
+	for i := range calls {
+		batcher.Add(i)
+	}
+	assert.NoError(t, batcher.Close())
+	batcher.Run()
+
+	assert.Equal(t, calls, len(completed)+len(failed))
+	require.NotEmpty(t, failed)
+	assert.ErrorIs(t, <-failed, ErrShuttingDown)
+}
+
 func TestBatcherCloseFailsOpenBatch(t *testing.T) {
 	added := make(chan struct{})
 	failed := make(chan error, 1)
@@ -274,3 +298,17 @@ func (b *signalingBatch) Add(any) {
 	b.calls++
 	b.added <- struct{}{}
 }
+
+// countingBatch sends on completed when it completes, and its failure on
+// failed.
+type countingBatch struct {
+	calls     int
+	completed chan<- struct{}
+	failed    chan<- error
+}
+
+func (*countingBatch) CanAdd(any) bool  { return true }
+func (b *countingBatch) Add(any)        { b.calls++ }
+func (b *countingBatch) Size() int      { return b.calls }
+func (b *countingBatch) Complete()      { b.completed <- struct{}{} }
+func (b *countingBatch) Fail(err error) { b.failed <- err }
